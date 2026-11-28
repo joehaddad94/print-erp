@@ -2,7 +2,9 @@
 
 import { Badge, Callout, Card, Field, Input, Segmented } from "@/components/ui";
 import { AffixInput } from "@/components/ui/field";
+import { useFormFieldErrors } from "@/components/form/action-form";
 import { cn } from "@/lib/cn";
+import { NAME_MAX } from "@/server/form";
 import { formatDuration } from "@/lib/format";
 import { round, type GcodeImport, type ProductOption, type RecipeGroup } from "./use-gcode-import";
 
@@ -27,6 +29,9 @@ export function ImportDetails({
   nested?: boolean;
 }) {
   const { parsed, rows, update, gramsEstimated, timeEstimated, check, plateGrams } = imp;
+  // Import keeps the server's messages itself; Start print gets them as "recipe.<path>" form errors.
+  const formErrors = useFormFieldErrors();
+  const err = (path: string) => imp.fieldErrors[path] ?? formErrors[`recipe.${path}`];
   if (!parsed) return null;
   const canVersion = !imp.fixedGroup && !!versionChoices?.length;
   return (
@@ -54,6 +59,7 @@ export function ImportDetails({
                 <Field
                   id={`${idPrefix}-total-grams`}
                   label="Filament per plate (g)"
+                  error={err("confirmed.totalGrams")}
                   hint={
                     <>
                       <Badge tone="warning">Estimated</Badge> {parsed.estimated.totalGrams}
@@ -73,6 +79,7 @@ export function ImportDetails({
                 <Field
                   id={`${idPrefix}-minutes`}
                   label="Print time (minutes)"
+                  error={err("confirmed.estimatedSeconds")}
                   hint={
                     <>
                       <Badge tone="warning">Estimated</Badge> {parsed.estimated.estimatedSeconds}
@@ -101,7 +108,7 @@ export function ImportDetails({
           >
             {rows.length > 1 ? <legend className="px-1 text-sm font-semibold">{r.label}</legend> : null}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id={`${idPrefix}-item-${i}-product`} label="Product or part">
+              <Field id={`${idPrefix}-item-${i}-product`} label="Product or part" error={err(`items.${i}.productId`)}>
                 <select
                   id={`${idPrefix}-item-${i}-product`}
                   value={r.productId}
@@ -116,7 +123,7 @@ export function ImportDetails({
                   ))}
                 </select>
               </Field>
-              <Field id={`${idPrefix}-item-${i}-qty`} label="Pieces on plate">
+              <Field id={`${idPrefix}-item-${i}-qty`} label="Pieces on plate" error={err(`items.${i}.qty`)}>
                 <Input
                   id={`${idPrefix}-item-${i}-qty`}
                   inputMode="numeric"
@@ -127,10 +134,12 @@ export function ImportDetails({
               </Field>
             </div>
             {r.productId ? null : (
-              <Field id={`${idPrefix}-item-${i}-new`} label="New product name">
+              <Field id={`${idPrefix}-item-${i}-new`} label="New product name" error={err(`items.${i}.newProductName`)}>
                 <Input
                   id={`${idPrefix}-item-${i}-new`}
                   value={r.newName}
+                  maxLength={NAME_MAX}
+                  invalid={!!err(`items.${i}.newProductName`)}
                   onChange={(e) => update(i, { newName: e.target.value })}
                 />
               </Field>
@@ -138,6 +147,7 @@ export function ImportDetails({
             <Field
               id={`${idPrefix}-item-${i}-grams`}
               label="Grams per piece"
+              error={err(`items.${i}.gramsPerPiece`)}
               hint={rows.length > 1 ? "Splits the cost when the plate has more than one product." : undefined}
             >
               <AffixInput
@@ -195,13 +205,19 @@ export function ImportDetails({
                 ))}
               </select>
             </Field>
-            <ChangeNote imp={imp} idPrefix={idPrefix} />
+            <ChangeNote imp={imp} idPrefix={idPrefix} error={err("changeNote")} />
           </div>
         ) : imp.group ? (
-          <ChangeNote imp={imp} idPrefix={idPrefix} />
+          <ChangeNote imp={imp} idPrefix={idPrefix} error={err("changeNote")} />
         ) : (
-          <Field id={`${idPrefix}-recipe-name`} label="Recipe name">
-            <Input id={`${idPrefix}-recipe-name`} value={imp.name} onChange={(e) => imp.setName(e.target.value)} />
+          <Field id={`${idPrefix}-recipe-name`} label="Recipe name" error={err("name")}>
+            <Input
+              id={`${idPrefix}-recipe-name`}
+              value={imp.name}
+              maxLength={NAME_MAX}
+              invalid={!!err("name")}
+              onChange={(e) => imp.setName(e.target.value)}
+            />
           </Field>
         )}
       </Section>
@@ -209,13 +225,14 @@ export function ImportDetails({
   );
 }
 
-function ChangeNote({ imp, idPrefix }: { imp: GcodeImport; idPrefix: string }) {
+function ChangeNote({ imp, idPrefix, error }: { imp: GcodeImport; idPrefix: string; error?: string }) {
   return (
-    <Field id={`${idPrefix}-change-note`} label="What changed" optional hint="Saved with this version.">
+    <Field id={`${idPrefix}-change-note`} label="What changed" error={error} optional hint="Saved with this version.">
       <Input
         id={`${idPrefix}-change-note`}
         value={imp.changeNote}
         placeholder="Thicker arms"
+        maxLength={500}
         onChange={(e) => imp.setChangeNote(e.target.value)}
       />
     </Field>

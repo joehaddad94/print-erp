@@ -18,6 +18,11 @@ export function useFieldState(name: string) {
   };
 }
 
+/** All of the enclosing form's field errors ({} outside a form). */
+export function useFormFieldErrors(): Record<string, string> {
+  return useContext(FormCtx).state.fieldErrors ?? {};
+}
+
 /**
  * Every Server Action form: inline field errors, one error callout, success message,
  * and typed values kept after a failed save (D41).

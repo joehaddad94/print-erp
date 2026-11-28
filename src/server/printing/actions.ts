@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { requireUser } from "@/server/auth/session";
 import { f, failure, formValues, validate, type FormState } from "@/server/form";
-import { importSchema } from "@/server/recipes/schema";
+import { importProblems, importSchema } from "@/server/recipes/schema";
 import { ImportError } from "@/server/recipes/service";
 import { editFinishedJob, finishJob, PrintError, startJob, startJobFromFile, type FinishFormInput } from "./service";
 
@@ -40,7 +40,12 @@ export async function startPrintAction(_prev: FormState, fd: FormData): Promise<
         return failure(values, "Choose the file again.");
       }
       const recipe = importSchema.safeParse(json);
-      if (!recipe.success) return failure(values, recipe.error.issues[0]?.message ?? "Check the items on the plate.");
+      if (!recipe.success) {
+        // Recipe fields are keyed "recipe.<path>" so the import details can show each one.
+        const p = importProblems(recipe.error);
+        const fieldErrors = Object.fromEntries(Object.entries(p.fieldErrors).map(([k, m]) => [`recipe.${k}`, m]));
+        return { ...failure(values, p.error), fieldErrors };
+      }
       await startJobFromFile(db(), { recipe: recipe.data, start: v.data });
     } else {
       const v = validate(startSchema, values);

@@ -5,11 +5,13 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { requireUser } from "@/server/auth/session";
 import { failure, formValues, validate, type FormState } from "@/server/form";
-import { importSchema, overridesSchema } from "./schema";
+import { importProblems, importSchema, overridesSchema } from "./schema";
 import { findBySha, ImportError, importRecipe, updateOverrides } from "./service";
 
 export type ImportState = {
   error?: string;
+  /** Keyed by payload path ("name", "items.0.qty"), shown next to the field. */
+  fieldErrors?: Record<string, string>;
   duplicateOf?: { id: number; name: string; version: number };
   saved?: { id: number };
 };
@@ -18,7 +20,7 @@ export type ImportState = {
 export async function importRecipeAction(payload: unknown): Promise<ImportState> {
   await requireUser();
   const parsed = importSchema.safeParse(payload);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the form." };
+  if (!parsed.success) return importProblems(parsed.error);
   try {
     const r = await importRecipe(db(), parsed.data);
     revalidatePath("/recipes");
