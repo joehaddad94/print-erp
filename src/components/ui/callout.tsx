@@ -20,7 +20,7 @@ export function Callout({
   return (
     <div
       role={tone === "danger" ? "alert" : "status"}
-      className={cn("rounded-md border-l-3 px-4 py-3 text-sm", tones[tone])}
+      className={cn("min-w-0 rounded-md border-l-3 px-4 py-3 text-sm wrap-anywhere", tones[tone])}
     >
       {title ? <p className="font-semibold">{title}</p> : null}
       <div>{children}</div>

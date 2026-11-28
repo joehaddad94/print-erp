@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { GcodeFormatError, gramsMatch, parseGcodeFile, type ParsedGcode } from "@/lib/gcode";
 import { findDuplicateAction } from "@/server/recipes/actions";
+import { NAME_MAX } from "@/server/form";
 import type { ImportInput } from "@/server/recipes/schema";
 import { sha256OfFile } from "./gcode-client";
 
@@ -36,7 +37,7 @@ function rowsFor(parsed: ParsedGcode, previous: RecipeGroup["items"]): ImportRow
       objectName: o.rawName || null,
       label: o.displayName,
       productId: prev ? String(prev.productId) : "",
-      newName: prev ? "" : o.displayName,
+      newName: prev ? "" : o.displayName.slice(0, NAME_MAX),
       qty: String(o.count),
       grams: objects.length === 1 && total > 0 ? round(total / o.count) : "",
     };
@@ -64,16 +65,21 @@ export function useGcodeImport({
   const [name, setName] = useState(initialGroup?.name ?? "");
   const [changeNote, setChangeNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** Problems the server found, keyed by payload path ("name", "items.0.qty"). */
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [duplicate, setDuplicate] = useState<Duplicate | null>(null);
   const [reading, setReading] = useState(false);
   // Values the file didn't state (worked out by the app): Joe confirms or types over them.
   const [totalGrams, setTotalGrams] = useState("");
   const [minutes, setMinutes] = useState("");
 
-  const defaultName = (p: ParsedGcode, f: File) => p.objects[0]?.displayName ?? f.name.replace(/\.gcode$/i, "");
+  /** The whole object or file name, as Joe names his files (Nov 28); never shortened to fit. */
+  const defaultName = (p: ParsedGcode, f: File) =>
+    (p.objects[0]?.displayName ?? f.name.replace(/\.gcode$/i, "")).slice(0, NAME_MAX);
 
   async function choose(f: File | null) {
     setError(null);
+    setFieldErrors({});
     setDuplicate(null);
     setParsed(null);
     setFile(f);
@@ -114,8 +120,28 @@ export function useGcodeImport({
     } else if (parsed && file) setName(defaultName(parsed, file));
   }
 
-  const update = (i: number, patch: Partial<ImportRow>) =>
+  /** Editing a field clears the server's message for it. */
+  const clear = (...keys: string[]) =>
+    setFieldErrors((e) =>
+      keys.some((k) => k in e) ? Object.fromEntries(Object.entries(e).filter(([k]) => !keys.includes(k))) : e,
+    );
+
+  const FIELD_OF: Record<keyof ImportRow, string | null> = {
+    objectName: null,
+    label: null,
+    productId: "productId",
+    newName: "newProductName",
+    qty: "qty",
+    grams: "gramsPerPiece",
+  };
+  const update = (i: number, patch: Partial<ImportRow>) => {
+    clear(
+      ...Object.keys(patch).flatMap((k) =>
+        FIELD_OF[k as keyof ImportRow] ? [`items.${i}.${FIELD_OF[k as keyof ImportRow]}`] : [],
+      ),
+    );
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  };
 
   const gramsEstimated = !!parsed?.estimated.totalGrams;
   const timeEstimated = !!parsed?.estimated.estimatedSeconds;
@@ -173,11 +199,19 @@ export function useGcodeImport({
     setGroup,
     fixedGroup: !!initialGroup,
     name,
-    setName,
+    setName: (v: string) => {
+      clear("name");
+      setName(v);
+    },
     changeNote,
-    setChangeNote,
+    setChangeNote: (v: string) => {
+      clear("changeNote");
+      setChangeNote(v);
+    },
     error,
     setError,
+    fieldErrors,
+    setFieldErrors,
     duplicate,
     setDuplicate,
     reading,

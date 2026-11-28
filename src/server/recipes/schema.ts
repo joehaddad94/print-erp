@@ -1,11 +1,15 @@
 import { z } from "zod";
-import { f } from "@/server/form";
+import { f, NAME_MAX } from "@/server/form";
 
 /** One plate item on import (D17): an existing product/part, or a new one named here. */
 export const importItemSchema = z
   .object({
     productId: z.number().int().positive().nullable(),
-    newProductName: z.string().trim().max(80).nullable(),
+    newProductName: z
+      .string()
+      .trim()
+      .max(NAME_MAX, `Keep the product name to ${NAME_MAX} characters or fewer`)
+      .nullable(),
     newProductKind: z.enum(["product", "part"]).default("product"),
     objectName: z.string().max(300).nullable(),
     qty: z.number({ error: "Enter how many are on the plate" }).int("Pieces must be a whole number").positive(),
@@ -20,7 +24,11 @@ export const importItemSchema = z
 export const importSchema = z.object({
   fileUrl: z.string().min(1).max(2000),
   fileName: z.string().trim().min(1).max(255),
-  name: z.string().trim().min(1, "Enter a recipe name").max(80),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Enter a recipe name")
+    .max(NAME_MAX, `Keep the recipe name to ${NAME_MAX} characters or fewer`),
   recipeGroup: z.uuid().nullable(),
   changeNote: z
     .string()
@@ -39,6 +47,24 @@ export const importSchema = z.object({
 });
 
 export type ImportInput = z.infer<typeof importSchema>;
+
+/**
+ * Where an import problem goes on screen: keyed by the payload path ("name", "items.0.qty"), so
+ * the import details show it next to that field. `error` is the one line above the form.
+ */
+export function importProblems(error: z.ZodError): { error: string; fieldErrors: Record<string, string> } {
+  const fieldErrors: Record<string, string> = {};
+  for (const issue of error.issues) fieldErrors[issue.path.join(".") || "form"] ??= issue.message;
+  const shown = Object.keys(fieldErrors).some((k) => IMPORT_FIELDS.test(k));
+  return {
+    error: shown ? "Check the highlighted fields." : (error.issues[0]?.message ?? "Check the recipe details."),
+    fieldErrors,
+  };
+}
+
+/** Payload paths that have a field on the import screen. */
+export const IMPORT_FIELDS =
+  /^(name|changeNote|confirmed\.(totalGrams|estimatedSeconds)|items\.\d+\.(newProductName|qty|gramsPerPiece|productId))$/;
 
 /** D15 overrides: blank = use the file's value / the setting. */
 export const overridesSchema = z.object({

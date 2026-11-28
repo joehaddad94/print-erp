@@ -53,6 +53,7 @@ export function ImportForm({
   async function save() {
     if (!imp.file || !canSave) return;
     imp.setError(null);
+    imp.setFieldErrors({});
     try {
       setBusy("uploading");
       const fileUrl = await uploadGcode(imp.file, mode, access, flavor);
@@ -63,6 +64,7 @@ export function ImportForm({
         return;
       }
       imp.setDuplicate(res.duplicateOf ?? null);
+      imp.setFieldErrors(res.fieldErrors ?? {});
       imp.setError(res.error ?? "Couldn't save.");
     } catch {
       imp.setError("The upload failed. Nothing was saved. Check your connection and try again.");

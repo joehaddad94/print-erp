@@ -1,5 +1,42 @@
 import { z } from "zod";
 
+/**
+ * Recipe and product names can be a whole slicer file name (Joe names recipes that way, Nov 28):
+ * long enough for any file name a filesystem allows.
+ */
+export const NAME_MAX = 255;
+
+/**
+ * Plain-words fallback for any check a schema didn't word itself, so a form never shows Zod's
+ * own text ("Too big: expected string to have <=80 characters"). A schema's own message wins.
+ */
+export function friendlyIssue(issue: {
+  code?: string;
+  origin?: string;
+  maximum?: unknown;
+  minimum?: unknown;
+  expected?: string;
+}): string | undefined {
+  const n = (v: unknown) => Number(v);
+  if (issue.code === "too_big") {
+    if (issue.origin === "string") return `Keep it to ${n(issue.maximum)} characters or fewer`;
+    if (issue.origin === "array" || issue.origin === "set") return `Choose at most ${n(issue.maximum)}`;
+    return `Enter ${n(issue.maximum)} or less`;
+  }
+  if (issue.code === "too_small") {
+    if (issue.origin === "string")
+      return n(issue.minimum) <= 1 ? "Fill this in" : `Use at least ${n(issue.minimum)} characters`;
+    if (issue.origin === "array" || issue.origin === "set") return "Add at least one";
+    return `Enter ${n(issue.minimum)} or more`;
+  }
+  if (issue.code === "invalid_type") return issue.expected === "number" ? "Enter a number" : "Fill this in";
+  if (issue.code === "invalid_value") return "Choose one of the options";
+  if (issue.code === "invalid_format") return "Check the format";
+  return undefined;
+}
+
+z.config({ customError: (issue) => friendlyIssue(issue as Parameters<typeof friendlyIssue>[0]) ?? "Check this field" });
+
 /** What every Server Action form returns. `values` keeps what was typed so a failed save loses nothing (D41). */
 export type FormState = {
   ok?: boolean;

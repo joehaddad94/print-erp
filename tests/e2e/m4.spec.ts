@@ -130,3 +130,29 @@ test("S-01 Start from a .gcode file: saved as a recipe when the print starts; th
   await expect(page.getByRole("status").filter({ hasText: "Already saved" })).toContainText(`croix-${tag} v1`);
   await expect(page.getByLabel("Recipe name")).toHaveCount(0);
 });
+
+test("S-02 a long slicer file name is kept whole as the recipe and product name (Joe, Nov 28)", async ({
+  page,
+}, info) => {
+  const s = await setup(`s02-${info.project.name}`);
+  // Joe's real file name is 95 characters; the tag keeps it unique per run (about 130).
+  const long = `betta_floater_v3.6_FINAL_V3SE_var0.12-0.20_PLA_200C_bed60_brim5_ow50_seamrear_scarf_flow1.00_${info.project.name}-${Date.now()}`;
+  const file = {
+    name: `${long}.gcode`,
+    mimeType: "text/x-gcode",
+    buffer: Buffer.from(syntheticGcode({ objects: [{ name: `${long}.stl`, ids: ["1"] }], totalGrams: 12 })),
+  };
+  await page.goto("/print");
+  await page.getByRole("radio", { name: "G-code file" }).check();
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await expect(page.getByLabel("Recipe name")).toHaveValue(long);
+  await expect(page.getByLabel("New product name")).toHaveValue(long);
+  await expect(page.getByLabel("Recipe name")).toHaveAttribute("maxlength", "255");
+  await fillStart(page, { printer: s.printer });
+  await pickIn(page, "Filament", s.filament);
+  await page.screenshot({ path: info.outputPath("start-long-name.png"), fullPage: true });
+  await page.getByRole("button", { name: "Save recipe and start print" }).click();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  const saved = await withDb((db) => db.select().from(recipes).where(eq(recipes.name, long)));
+  expect(saved).toHaveLength(1);
+});

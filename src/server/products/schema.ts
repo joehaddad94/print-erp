@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { f } from "@/server/form";
+import { f, NAME_MAX } from "@/server/form";
 
 /** Products screen (D19, D25, D31). A part is never sold, so it has no price and no packaging. */
 export const productSchema = z
   .object({
-    name: f.text("a name", 80),
+    name: f.text("a name", NAME_MAX),
     variant: f.optionalText(60),
     kind: z.enum(["product", "part"], { error: "Choose product or part" }),
     salePriceUsd: f.optionalNumber("the sale price", { min: 0 }),
