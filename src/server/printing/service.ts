@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import {
@@ -14,7 +14,7 @@ import {
   stockMovements,
 } from "@/db/schema";
 import { failureMethod, labourMinutesPerPiece, machineCostPerHour, type MissingInput } from "@/lib/cost";
-import { softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
+import { lastEdited, softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
 import { allocate } from "@/server/orders/allocate";
 import { isLow } from "@/lib/filament";
 import { appDefaults, currentSettings } from "@/server/settings/service";
@@ -104,6 +104,69 @@ export async function recentJobs(db: Db, limit = 10) {
     .orderBy(desc(printJobs.finishedAt))
     .limit(limit);
 }
+
+export type JobStatus = "printing" | "done" | "partial" | "failed";
+
+/** printing: not finished; failed: no good pieces; partial: some good, or stopped early; done: all good. */
+export function jobStatus(j: {
+  finishedAt: Date | null;
+  planned: number;
+  good: number;
+  stoppedAtPct: number;
+}): JobStatus {
+  if (!j.finishedAt) return "printing";
+  if (j.good <= 0) return "failed";
+  if (j.good < j.planned || j.stoppedAtPct < 100) return "partial";
+  return "done";
+}
+
+/** Every print job, newest first (the Prints list). */
+export async function listJobs(db: Db) {
+  const rows = await db
+    .select({
+      id: printJobs.id,
+      startedAt: printJobs.startedAt,
+      finishedAt: printJobs.finishedAt,
+      stoppedAtPct: printJobs.stoppedAtPct,
+      failureReason: printJobs.failureReason,
+      jobCostUsd: printJobs.jobCostUsd,
+      machineId: printJobs.machineId,
+      machineName: machines.name,
+      recipeName: recipes.name,
+      recipeVersion: recipes.version,
+      planned: sql<number>`(select coalesce(sum(i.qty_planned), 0)::int from print_job_items i
+        where i.print_job_id = "print_jobs"."id" and i.deleted_at is null)`,
+      good: sql<number>`(select coalesce(sum(i.qty_good), 0)::int from print_job_items i
+        where i.print_job_id = "print_jobs"."id" and i.deleted_at is null)`,
+      grams: sql<number>`(select coalesce(sum(f.grams_used), 0)::float8 from print_job_filaments f
+        where f.print_job_id = "print_jobs"."id" and f.deleted_at is null)`,
+      itemsText: sql<string | null>`(select string_agg(case when p.variant is null then p.name
+          else p.name || ' (' || p.variant || ')' end, ', ' order by i.id)
+        from print_job_items i join products p on p.id = i.product_id
+        where i.print_job_id = "print_jobs"."id" and i.deleted_at is null)`,
+      itemCount: sql<number>`(select count(*)::int from print_job_items i
+        where i.print_job_id = "print_jobs"."id" and i.deleted_at is null)`,
+    })
+    .from(printJobs)
+    .innerJoin(machines, eq(machines.id, printJobs.machineId))
+    .innerJoin(recipes, eq(recipes.id, printJobs.recipeId))
+    .where(isNull(printJobs.deletedAt))
+    .orderBy(desc(printJobs.startedAt), desc(printJobs.id));
+  const edited = await lastEdited(
+    db,
+    "print_jobs",
+    rows.map((r) => r.id),
+  );
+  return rows.map((r) => ({
+    ...r,
+    /** One product on the plate: its name; several: the recipe's. */
+    title: r.itemCount === 1 && r.itemsText ? r.itemsText : r.recipeName,
+    status: jobStatus({ ...r, stoppedAtPct: Number(r.stoppedAtPct ?? 100) }),
+    editedAt: edited.get(r.id) ?? null,
+  }));
+}
+
+export type JobRow = Awaited<ReturnType<typeof listJobs>>[number];
 
 /** Everything the Start screen needs, in one call. */
 export async function startOptions(db: Db) {

@@ -1,0 +1,172 @@
+import { Icon } from "@/components/shell/icons";
+import { START_PRINT } from "@/components/shell/nav";
+import {
+  Badge,
+  DataTable,
+  EditedMarker,
+  EmptyState,
+  FilterBar,
+  PageHeader,
+  Panel,
+  buttonClass,
+  matches,
+  type Column,
+} from "@/components/ui";
+import { PrinterFilter } from "@/components/printing/printer-filter";
+import { Link } from "@/components/ui/link";
+import { db } from "@/db";
+import { formatMoney } from "@/lib/money";
+import { requireUser } from "@/server/auth/session";
+import { listJobs, type JobRow, type JobStatus } from "@/server/printing/service";
+
+const STATUS: Record<JobStatus, { label: string; tone: "info" | "success" | "warning" | "danger" }> = {
+  printing: { label: "Printing", tone: "info" },
+  done: { label: "Done", tone: "success" },
+  partial: { label: "Partial", tone: "warning" },
+  failed: { label: "Failed", tone: "danger" },
+};
+const STATUSES = Object.keys(STATUS) as JobStatus[];
+
+const TZ = "Asia/Beirut";
+const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
+const time = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TZ });
+/** "Today 10:15", "26 Nov 10:15", "26 Nov 2025" for another year. */
+function when(d: Date) {
+  const now = new Date();
+  if (day(d) === day(now)) return `Today ${time(d)}`;
+  const sameYear = day(d).slice(0, 4) === day(now).slice(0, 4);
+  return (
+    d.toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      ...(sameYear ? {} : { year: "numeric" }),
+      timeZone: TZ,
+    }) + (sameYear ? ` ${time(d)}` : "")
+  );
+}
+
+const grams = (g: number) => `${Number(g.toFixed(g >= 100 ? 0 : 1))} g`;
+const pieces = (j: JobRow) => (j.status === "printing" ? `${j.planned}` : `${j.good} of ${j.planned}`);
+const cost = (j: JobRow) => (j.jobCostUsd == null ? "—" : formatMoney(j.jobCostUsd, "USD"));
+const status = (j: JobRow) => <Badge tone={STATUS[j.status].tone}>{STATUS[j.status].label}</Badge>;
+
+/** Finished prints open in Edit; a running one opens Finish. */
+const action = (j: JobRow) =>
+  j.status === "printing" ? (
+    <Link
+      href={`/print/${j.id}`}
+      className="inline-flex min-h-6 min-w-6 items-center font-medium text-action hover:underline"
+    >
+      Finish
+    </Link>
+  ) : (
+    <Link
+      href={`/print/${j.id}?edit=1`}
+      aria-label={`Edit print #${j.id}`}
+      className="inline-flex min-h-6 min-w-6 items-center font-medium text-action hover:underline"
+    >
+      Edit
+    </Link>
+  );
+
+const columns: Column<JobRow>[] = [
+  {
+    key: "print",
+    header: "Print",
+    cell: (j) => (
+      <span className="flex min-w-8 items-center gap-1.5">
+        #{j.id}
+        <EditedMarker at={j.editedAt} compact />
+      </span>
+    ),
+  },
+  { key: "started", header: "Started", cell: (j) => when(j.startedAt) },
+  { key: "what", header: "What", truncate: true, cell: (j) => j.title },
+  { key: "printer", header: "Printer", lo: true, cell: (j) => j.machineName },
+  { key: "pieces", header: "Pieces", numeric: true, cell: pieces },
+  { key: "grams", header: "Grams", numeric: true, lo: true, cell: (j) => grams(j.grams) },
+  { key: "cost", header: "Cost", numeric: true, cell: cost },
+  { key: "status", header: "Status", cell: status },
+  { key: "action", header: "", cell: action },
+];
+
+/** Prints: every print job, newest first, with status and printer filters and a search. */
+export default async function PrintsPage({ searchParams }: PageProps<"/prints">) {
+  await requireUser();
+  const sp = await searchParams;
+  const q = typeof sp.q === "string" ? sp.q : undefined;
+  const view = typeof sp.status === "string" && sp.status in STATUS ? (sp.status as JobStatus) : undefined;
+  const all = await listJobs(db());
+  const printers = [...new Map(all.map((j) => [String(j.machineId), j.machineName])).entries()].sort((a, b) =>
+    a[1].localeCompare(b[1]),
+  );
+  const printer = typeof sp.printer === "string" && printers.some(([id]) => id === sp.printer) ? sp.printer : undefined;
+  const found = all.filter(
+    (j) =>
+      (!printer || String(j.machineId) === printer) &&
+      matches(q?.replace(/^#/, ""), String(j.id), j.title, j.recipeName, j.itemsText, j.machineName, j.failureReason),
+  );
+  const rows = view ? found.filter((j) => j.status === view) : found;
+  const title = view ? `${STATUS[view].label} prints` : "All prints";
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        title="Prints"
+        action={
+          <Link href={START_PRINT.href} className={buttonClass("primary")}>
+            <Icon name="plus" size={15} />
+            {START_PRINT.label}
+          </Link>
+        }
+      />
+      {all.length === 0 ? (
+        <EmptyState title="No prints yet">
+          Every print you start shows up here, with what it cost and how it went.
+        </EmptyState>
+      ) : (
+        <>
+          <FilterBar
+            base="/prints"
+            q={q}
+            param="status"
+            current={view ?? ""}
+            keep={{ printer }}
+            label="Status"
+            right={printers.length > 1 ? <PrinterFilter printers={printers} current={printer} /> : undefined}
+            placeholder="Search product, recipe or #"
+            options={[
+              { key: "", label: "All", count: found.length },
+              ...STATUSES.map((s) => ({
+                key: s,
+                label: STATUS[s].label,
+                count: found.filter((j) => j.status === s).length,
+              })),
+            ]}
+          />
+          <Panel title={title} titleId="prints-table" count={rows.length} flush>
+            <DataTable
+              id="prints"
+              label="Prints"
+              columns={columns}
+              rows={rows}
+              rowKey={(j) => j.id}
+              rowHref={(j) => `/print/${j.id}`}
+              empty={q ? `Nothing matches “${q}”.` : "No prints here."}
+              phoneRow={(j) => ({
+                title: `#${j.id} · ${j.title}`,
+                badge: j.editedAt ? <EditedMarker at={j.editedAt} /> : undefined,
+                subtitle: [when(j.startedAt), j.machineName, `${pieces(j)} pcs`, grams(j.grams)].join(" · "),
+                trailing: (
+                  <span className="flex flex-col items-end gap-1">
+                    <span>{cost(j)}</span>
+                    {status(j)}
+                  </span>
+                ),
+              })}
+            />
+          </Panel>
+        </>
+      )}
+    </div>
+  );
+}

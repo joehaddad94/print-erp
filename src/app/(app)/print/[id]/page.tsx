@@ -83,7 +83,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
     return (
       <div className="flex flex-col gap-5">
         <PageHeader
-          back={{ href: "/", label: "Today" }}
+          back={{ href: "/prints", label: "Prints" }}
           title="Finish print"
           badges={<Badge tone="info">Printing now</Badge>}
           description={`${recipe} · ${job.machine.name} · started ${when(job.startedAt)}`}
@@ -127,7 +127,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        back={{ href: "/", label: "Today" }}
+        back={{ href: "/prints", label: "Prints" }}
         title={title}
         badges={
           <>

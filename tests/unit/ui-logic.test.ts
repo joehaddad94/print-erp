@@ -3,6 +3,8 @@ import { hiddenColumnsCss, parseHidden, toggleColumn } from "@/lib/ui/columns";
 import { editReducer, initialEdit, shouldSave, type EditEvent, type EditState } from "@/lib/ui/inline-edit";
 import { groupItems, matches, moveActive, type PickerItem } from "@/lib/ui/picker";
 import { initialRail } from "@/lib/ui/sidebar";
+import { isActive } from "@/components/shell/nav";
+import { phoneBack } from "@/components/shell/phone-top-bar";
 
 describe("DataTable columns", () => {
   const known = ["order", "customer", "items", "notes"];
@@ -98,5 +100,19 @@ describe("Sidebar", () => {
     expect(initialRail("collapsed", 1600)).toBe("collapsed");
     expect(initialRail("expanded", 1024)).toBe("expanded");
     expect(initialRail("huge", 1024)).toBe("collapsed");
+  });
+});
+
+describe("Prints in the navigation (Dec 3)", () => {
+  it("a print's page belongs to Prints, not Start print", () => {
+    expect(isActive("/prints", "/prints")).toBe(true);
+    expect(isActive("/prints", "/print/12")).toBe(true);
+    expect(isActive("/print", "/print/12")).toBe(false);
+    expect(isActive("/print", "/print")).toBe(true);
+    expect(isActive("/prints", "/print")).toBe(false);
+  });
+  it("the phone back arrow on a print goes to Prints; Prints itself goes to More", () => {
+    expect(phoneBack("/print/12")).toEqual({ href: "/prints", label: "Prints" });
+    expect(phoneBack("/prints")).toEqual({ href: "/more", label: "More" });
   });
 });
