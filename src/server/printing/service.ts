@@ -1,15 +1,19 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableName, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import {
   adjustments,
+  editLog,
   machines,
+  orderItems,
+  orders,
   printJobFilaments,
   printJobItems,
   printJobs,
   products,
   recipeItems,
   recipes,
+  stockAvailable,
   stockItems,
   stockMovements,
 } from "@/db/schema";
@@ -486,6 +490,8 @@ export type FinishFormInput = {
   failureReason: string | null;
   good: Record<number, number>;
   weighed: Record<number, number | null>;
+  /** Edit only: the product each plate line goes to stock as (line id → product id), when changed. */
+  products?: Record<number, number>;
 };
 
 /** Finished stock item for a product or part, created on first use. */
@@ -622,6 +628,22 @@ export async function editFinishedJob(db: Db, jobId: number, input: FinishFormIn
     const result = computeFinish(jobForFinish(job), input);
     if (!result.complete) throw new PrintError(`Cost can't be worked out. Add ${missingText(result.missing)}.`);
     const log = { userId };
+    // Products whose stock this edit can change: the old ones and any new ones (for reservations).
+    const affected = new Set(job.items.map((l) => l.line.productId));
+    const touched = new Set<number>();
+    for (const line of job.items) {
+      const to = input.products?.[line.line.id];
+      if (to == null || to === line.line.productId) continue;
+      const [p] = await tx
+        .select({ id: products.id })
+        .from(products)
+        .where(and(eq(products.id, to), isNull(products.deletedAt)));
+      if (!p) throw new PrintError("That product no longer exists. Pick another.");
+      touched.add(await productStockItem(tx, line.line.productId));
+      await updateLogged(tx, printJobItems, line.line.id, { productId: to }, log);
+      line.line.productId = to;
+      affected.add(to);
+    }
     await updateLogged(
       tx,
       printJobs,
@@ -637,7 +659,6 @@ export async function editFinishedJob(db: Db, jobId: number, input: FinishFormIn
       },
       log,
     );
-    const touched = new Set<number>();
     for (const f of result.filaments) {
       const line = job.filaments.find((l) => l.line.id === f.id)!;
       await updateLogged(
@@ -679,9 +700,163 @@ export async function editFinishedJob(db: Db, jobId: number, input: FinishFormIn
       touched.add(stockId);
     }
     for (const id of touched) await replayAverages(tx, id);
-    for (const productId of new Set(job.items.map((l) => l.line.productId))) await allocate(tx, productId, userId);
+    for (const productId of affected) await fitReservations(tx, productId, userId);
+    for (const productId of affected) await allocate(tx, productId, userId);
     return result;
   });
+}
+
+/**
+ * After stock of a product went down (an edit, a delete): if more pieces are reserved than are on
+ * hand, take reservations back from the orders due last, so those orders show "need to print" again.
+ */
+async function fitReservations(tx: Tx, productId: number, userId?: number) {
+  const [s] = await tx
+    .select({ id: stockItems.id })
+    .from(stockItems)
+    .where(and(eq(stockItems.productId, productId), isNull(stockItems.deletedAt)));
+  if (!s) return;
+  await tx.execute(sql`select pg_advisory_xact_lock(${s.id})`);
+  const [a] = await tx.select().from(stockAvailable).where(eq(stockAvailable.stockItemId, s.id));
+  let over = Math.ceil(Math.min(a?.reserved ?? 0, -(a?.available ?? 0)));
+  if (over <= 0) return;
+  const lines = await tx
+    .select({ id: orderItems.id, qtyReserved: orderItems.qtyReserved })
+    .from(orderItems)
+    .innerJoin(orders, eq(orders.id, orderItems.orderId))
+    .where(
+      and(
+        eq(orderItems.productId, productId),
+        isNull(orderItems.deletedAt),
+        isNull(orders.deletedAt),
+        gt(orderItems.qtyReserved, 0),
+      ),
+    )
+    .orderBy(sql`${orders.dueOn} desc nulls first`, desc(orders.id), desc(orderItems.id));
+  for (const l of lines) {
+    if (over <= 0) break;
+    const back = Math.min(over, l.qtyReserved);
+    await updateLogged(tx, orderItems, l.id, { qtyReserved: l.qtyReserved - back }, { userId, reason: "release" });
+    over -= back;
+  }
+}
+
+/**
+ * What deleting a print (or moving its pieces to another product) does to stock, for the confirm:
+ * per product, the good pieces it added, how many are still on hand, and how many are reserved.
+ */
+export async function printStockImpact(db: Db, jobId: number) {
+  const job = await getJob(db, jobId);
+  if (!job?.finishedAt) return [];
+  const out: { productId: number; name: string; added: number; onHand: number; reserved: number; gone: number }[] = [];
+  for (const i of job.items) {
+    const added = i.line.qtyGood ?? 0;
+    if (added <= 0) continue;
+    const [s] = await db
+      .select({ onHand: stockAvailable.onHand, reserved: stockAvailable.reserved })
+      .from(stockAvailable)
+      .innerJoin(stockItems, eq(stockItems.id, stockAvailable.stockItemId))
+      .where(and(eq(stockItems.productId, i.line.productId), isNull(stockItems.deletedAt)));
+    const onHandNow = Number(s?.onHand ?? 0);
+    out.push({
+      productId: i.line.productId,
+      name: i.productVariant ? `${i.productName} (${i.productVariant})` : i.productName,
+      added,
+      onHand: onHandNow,
+      reserved: Number(s?.reserved ?? 0),
+      gone: Math.max(0, added - Math.max(0, onHandNow)),
+    });
+  }
+  return out;
+}
+
+/**
+ * Delete a print (D13 soft delete, restorable from Change history). A running print is simply
+ * cancelled. A finished one takes back the pieces it added and gives back the filament it used, in
+ * one transaction; reservations that no longer fit are released. Pieces already sold or used make
+ * that product's stock go below zero (like assembly parts, D36): the screen warns first.
+ */
+export async function deleteJob(db: Db, jobId: number, userId?: number, now = new Date()) {
+  return db.transaction(async (tx) => {
+    await tx.select({ id: printJobs.id }).from(printJobs).where(eq(printJobs.id, jobId)).for("update");
+    const job = await getJob(tx, jobId);
+    if (!job) throw new PrintError("That print no longer exists.");
+    const log = { userId, at: now };
+    const moves = await tx
+      .select({ id: stockMovements.id, stockItemId: stockMovements.stockItemId })
+      .from(stockMovements)
+      .where(and(eq(stockMovements.printJobId, jobId), isNull(stockMovements.deletedAt)));
+    for (const m of moves) await softDeleteLogged(tx, stockMovements, m.id, log);
+    for (const i of job.items) await softDeleteLogged(tx, printJobItems, i.line.id, log);
+    for (const f of job.filaments) await softDeleteLogged(tx, printJobFilaments, f.line.id, log);
+    await softDeleteLogged(tx, printJobs, jobId, log);
+    for (const id of new Set(moves.map((m) => m.stockItemId))) await replayAverages(tx, id);
+    for (const productId of new Set(job.items.map((l) => l.line.productId)))
+      await fitReservations(tx, productId, userId);
+  });
+}
+
+/**
+ * Restore a deleted print (Change history): brings back the print and everything deleted with it
+ * (its lines and stock movements share its delete time), then replays averages and reserves again.
+ */
+export async function restoreDeletedJob(
+  tx: Tx,
+  jobId: number,
+  opts: { userId: number; reason: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const [job] = await tx.select().from(printJobs).where(eq(printJobs.id, jobId));
+  if (!job) return { ok: false, error: "That print no longer exists." };
+  if (!job.deletedAt) return { ok: false, error: "That print isn't deleted any more." };
+  if (!job.finishedAt) {
+    const [busy] = await tx
+      .select({ id: printJobs.id })
+      .from(printJobs)
+      .where(and(eq(printJobs.machineId, job.machineId), isNull(printJobs.finishedAt), isNull(printJobs.deletedAt)));
+    if (busy) return { ok: false, error: `That printer is busy with print #${busy.id}. Finish it first.` };
+  }
+  const at = job.deletedAt;
+  const undelete = async (
+    table: typeof printJobs | typeof printJobItems | typeof printJobFilaments | typeof stockMovements,
+    ids: number[],
+  ) => {
+    for (const id of ids) {
+      await tx.update(table).set({ deletedAt: null, updatedAt: new Date() }).where(eq(table.id, id));
+      await tx.insert(editLog).values({
+        tableName: getTableName(table),
+        rowId: id,
+        field: "deleted_at",
+        oldValue: at.toISOString() as never,
+        newValue: null,
+        reason: opts.reason,
+        action: "edit",
+        editedBy: opts.userId,
+      });
+    }
+  };
+  const ids = async (table: typeof printJobItems | typeof printJobFilaments | typeof stockMovements) =>
+    (
+      await tx
+        .select({ id: table.id })
+        .from(table)
+        .where(and(eq(table.printJobId, jobId), eq(table.deletedAt, at)))
+    ).map((r) => r.id);
+  const [items, filaments, moves] = [await ids(printJobItems), await ids(printJobFilaments), await ids(stockMovements)];
+  await undelete(printJobs, [jobId]);
+  await undelete(printJobItems, items);
+  await undelete(printJobFilaments, filaments);
+  await undelete(stockMovements, moves);
+  const stockIds = await tx
+    .select({ id: stockMovements.stockItemId })
+    .from(stockMovements)
+    .where(inArray(stockMovements.id, moves.length ? moves : [-1]));
+  for (const id of new Set(stockIds.map((r) => r.id))) await replayAverages(tx, id);
+  const prods = await tx
+    .select({ id: printJobItems.productId })
+    .from(printJobItems)
+    .where(inArray(printJobItems.id, items.length ? items : [-1]));
+  for (const p of new Set(prods.map((r) => r.id))) await allocate(tx, p, opts.userId);
+  return { ok: true };
 }
 
 async function syncMovement(
@@ -703,7 +878,8 @@ async function syncMovement(
     .from(stockMovements)
     .where(and(where, isNull(stockMovements.deletedAt)));
   if (m && amount === 0) await softDeleteLogged(tx, stockMovements, m.id, log);
-  else if (m) await updateLogged(tx, stockMovements, m.id, { amount, unitCostUsd }, log);
+  // stockItemId changes when the line's product was changed: the pieces move to the new product.
+  else if (m) await updateLogged(tx, stockMovements, m.id, { amount, unitCostUsd, stockItemId }, log);
   else if (amount !== 0)
     await tx.insert(stockMovements).values({
       stockItemId,

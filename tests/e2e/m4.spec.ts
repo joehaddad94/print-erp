@@ -140,7 +140,8 @@ test("S-03 a 5-up plate the file can't count: grams per piece follow the pieces;
   const file = {
     name: `${tag}.gcode`,
     mimeType: "text/x-gcode",
-    buffer: Buffer.from(syntheticPrusaGcode({ totalGrams: 55.83 })),
+    // A unique line per run: the same bytes on both projects would be "Already saved" (deduped by content).
+    buffer: Buffer.from(`${syntheticPrusaGcode({ totalGrams: 55.83 })}\n; ${tag}\n`),
   };
   await page.goto("/print");
   await page.getByRole("radio", { name: "G-code file" }).check();
@@ -277,4 +278,45 @@ test("Prints list: every print with its status; search, filters, Finish and Edit
     .first()
     .click();
   await expect(page.getByRole("heading", { name: /Finish print/ })).toBeVisible();
+});
+
+test("Change a print's product and delete a print (Dec 3)", async ({ page }, info) => {
+  const s = await setup(`del-${info.project.name}`);
+  const other = await setup(`del2-${info.project.name}`);
+  const otherProduct = other.recipe.replace(/ · v\d+$/, "");
+  const id = await withDb(async (db) => {
+    const job = await startJob(db, {
+      recipeId: s.recipeId,
+      machineId: s.printerId,
+      filamentId: s.filamentId,
+      secondFilamentId: null,
+      firstFilamentGrams: null,
+    });
+    const j = (await getJob(db, job))!;
+    await finishJob(db, job, {
+      hours: 1.8,
+      hoursSource: "gcode_estimate",
+      stoppedAtPct: 100,
+      powerCut: false,
+      failureReason: null,
+      good: Object.fromEntries(j.items.map((i) => [i.line.id, i.line.qtyPlanned])),
+      weighed: {},
+    });
+    return job;
+  });
+
+  await page.goto(`/print/${id}?edit=1`);
+  await page.getByRole("combobox", { name: /goes to stock as/ }).selectOption({ label: otherProduct });
+  await checkPage(page);
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: new RegExp(`^${otherProduct} ×1$`) })).toBeVisible();
+
+  await page.getByRole("button", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog", { name: `Delete print #${id}?` });
+  await expect(dialog).toContainText(`1 piece of ${otherProduct} come out of stock`);
+  await dialog.getByRole("button", { name: "Delete print" }).click();
+  await expect(page).toHaveURL(/\/prints\?deleted=1$/);
+  await expect(page.getByRole("status")).toContainText("Print deleted");
+  const [row] = await withDb((db) => db.select().from(printJobs).where(eq(printJobs.id, id)));
+  expect(row!.deletedAt).not.toBeNull();
 });

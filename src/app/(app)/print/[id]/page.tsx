@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { FinishForm, type FinishDefaults } from "@/components/printing/finish-form";
-import { Badge, PageHeader, Panel, Timeline, buttonClass } from "@/components/ui";
+import { Badge, ConfirmButton, PageHeader, Panel, Timeline, buttonClass } from "@/components/ui";
 import { Icon } from "@/components/shell/icons";
 import { Link } from "@/components/ui/link";
 import { computeFinish } from "@/server/printing/compute";
@@ -8,9 +8,9 @@ import { db } from "@/db";
 import { formatMoney } from "@/lib/money";
 import { requireUser } from "@/server/auth/session";
 import { historyFor } from "@/server/edits/engine";
-import { editPrintAction, finishPrintAction } from "@/server/printing/actions";
-import { getJob, jobForFinish } from "@/server/printing/service";
-import { productLabel } from "@/server/products/service";
+import { deletePrintAction, editPrintAction, finishPrintAction } from "@/server/printing/actions";
+import { getJob, jobForFinish, printStockImpact } from "@/server/printing/service";
+import { listProducts, productLabel } from "@/server/products/service";
 
 const s = (v: number | null | undefined) => (v == null ? "" : String(Number(v.toFixed(3))));
 
@@ -38,6 +38,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
     qtyPlanned: i.line.qtyPlanned,
     kind: i.productKind,
     gramsPerPiece: i.line.gramsPerPiece,
+    productId: i.line.productId,
   }));
   const forFinish = jobForFinish(job);
   const filaments = job.filaments.map((f) => ({
@@ -64,18 +65,75 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
         powerCut: false,
         failureReason: "",
       };
-  const history = finished ? await historyFor(db(), "print_jobs", id) : [];
+  const [history, impact, productList] = await Promise.all([
+    finished ? historyFor(db(), "print_jobs", id) : [],
+    finished ? printStockImpact(db(), id) : [],
+    finished && editing ? listProducts(db()) : null,
+  ]);
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const del = (
+    <ConfirmButton
+      variant="quiet"
+      className="text-danger hover:text-danger"
+      title={`Delete print #${id}?`}
+      body={
+        finished ? (
+          <div className="flex flex-col gap-2">
+            <p>
+              Use this for a print logged by mistake. Its filament goes back to stock
+              {impact.length
+                ? ` and its ${impact.map((x) => `${plural(x.added, "piece")} of ${x.name}`).join(", ")} come out of stock`
+                : ""}
+              . Change history keeps a copy you can restore.
+            </p>
+            {impact
+              .filter((x) => x.gone > 0)
+              .map((x) => (
+                <p key={x.productId} className="font-medium text-danger">
+                  {plural(x.gone, "piece")} of {x.name} already sold or used: its stock will show {x.onHand - x.added}.
+                </p>
+              ))}
+            {impact
+              .filter((x) => x.reserved > Math.max(0, x.onHand - x.added))
+              .map((x) => (
+                <p key={`r-${x.productId}`}>
+                  Orders waiting on {x.name} lose{" "}
+                  {plural(Math.ceil(x.reserved - Math.max(0, x.onHand - x.added)), "reserved piece")} and show
+                  &ldquo;need to print&rdquo; again.
+                </p>
+              ))}
+          </div>
+        ) : (
+          "The print is cancelled: nothing went to stock and no filament was used yet. Change history keeps a copy you can restore."
+        )
+      }
+      confirmLabel="Delete print"
+      action={deletePrintAction.bind(null, id)}
+    >
+      <Icon name="close" size={15} />
+      Delete
+    </ConfirmButton>
+  );
   const estimated = job.filaments.some((f) => f.line.gramsSource !== "weighed");
   const form = (
     <FinishForm
       action={(finished ? editPrintAction : finishPrintAction).bind(null, id)}
       job={forFinish}
       estimateHours={estimateHours}
-      items={items}
+      items={items.map((it) => {
+        const x = impact.find((m) => m.productId === it.productId);
+        return x && x.gone > 0
+          ? {
+              ...it,
+              moveNote: `${plural(x.gone, "piece")} of ${x.name} already sold or used. Picking another product leaves its stock at ${x.onHand - x.added}.`,
+            }
+          : it;
+      })}
       filaments={filaments}
       defaults={defaults}
       submitLabel={finished ? "Save changes" : "Finish print"}
       cancelHref={finished ? `/print/${id}` : "/"}
+      products={productList?.map((p) => ({ id: p.id, name: productLabel(p) }))}
     />
   );
   const recipe = `${job.recipe.name} · v${job.recipe.version}`;
@@ -87,6 +145,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
           title="Finish print"
           badges={<Badge tone="info">Printing now</Badge>}
           description={`${recipe} · ${job.machine.name} · started ${when(job.startedAt)}`}
+          action={del}
         />
         {form}
       </div>
@@ -138,10 +197,13 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
         description={`${recipe} · ${job.machine.name} · ${when(job.startedAt)} → ${time(job.finishedAt!)}`}
         action={
           editing ? undefined : (
-            <Link href={`/print/${id}?edit=1`} className={buttonClass("secondary")}>
-              <Icon name="edit" size={15} />
-              Edit
-            </Link>
+            <div className="flex gap-2">
+              {del}
+              <Link href={`/print/${id}?edit=1`} className={buttonClass("secondary")}>
+                <Icon name="edit" size={15} />
+                Edit
+              </Link>
+            </div>
           )
         }
       />

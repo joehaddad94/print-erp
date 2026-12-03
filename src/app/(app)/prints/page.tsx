@@ -119,6 +119,11 @@ export default async function PrintsPage({ searchParams }: PageProps<"/prints">)
           </Link>
         }
       />
+      {sp.deleted === "1" ? (
+        <p role="status" className="rounded-md bg-success-bg px-3 py-2 text-sm text-success">
+          Print deleted. Change history keeps a copy you can restore.
+        </p>
+      ) : null}
       {all.length === 0 ? (
         <EmptyState title="No prints yet">
           Every print you start shows up here, with what it cost and how it went.

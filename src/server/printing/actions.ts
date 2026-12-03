@@ -8,10 +8,19 @@ import { requireUser } from "@/server/auth/session";
 import { f, failure, formValues, validate, type FormState } from "@/server/form";
 import { importProblems, importSchema } from "@/server/recipes/schema";
 import { ImportError } from "@/server/recipes/service";
-import { editFinishedJob, finishJob, PrintError, startJob, startJobFromFile, type FinishFormInput } from "./service";
+import {
+  deleteJob,
+  editFinishedJob,
+  finishJob,
+  PrintError,
+  startJob,
+  startJobFromFile,
+  type FinishFormInput,
+} from "./service";
 
 function refresh() {
-  for (const p of ["/", "/print", "/stock", "/machines", "/recipes", "/products"]) revalidatePath(p);
+  for (const p of ["/", "/print", "/prints", "/stock", "/machines", "/recipes", "/products", "/orders"])
+    revalidatePath(p);
 }
 
 const startSchema = z.object({
@@ -78,12 +87,18 @@ function parseFinish(
   const fieldErrors: Record<string, string> = v.ok ? {} : { ...v.state.fieldErrors };
   const good: Record<number, number> = {};
   const weighed: Record<number, number | null> = {};
+  const products: Record<number, number> = {};
   for (const [k, raw] of Object.entries(values)) {
     const text = raw.replace(/,/g, "").trim();
     if (k.startsWith("good-")) {
       const n = Number(text);
       if (text === "" || !Number.isInteger(n) || n < 0) fieldErrors[k] = "Enter a whole number, 0 or more";
       else good[Number(k.slice(5))] = n;
+    }
+    if (k.startsWith("product-")) {
+      const n = Number(text);
+      if (!Number.isInteger(n) || n <= 0) fieldErrors[k] = "Choose a product";
+      else products[Number(k.slice(8))] = n;
     }
     if (k.startsWith("weighed-")) {
       if (text === "") weighed[Number(k.slice(8))] = null;
@@ -93,7 +108,7 @@ function parseFinish(
   }
   if (!v.ok || Object.keys(fieldErrors).length)
     return { ok: false, state: { fieldErrors, values, version: Date.now() } };
-  return { ok: true, data: { ...v.data, good, weighed } };
+  return { ok: true, data: { ...v.data, good, weighed, products } };
 }
 
 export async function finishPrintAction(id: number, _prev: FormState, fd: FormData): Promise<FormState> {
@@ -122,4 +137,12 @@ export async function editPrintAction(id: number, _prev: FormState, fd: FormData
   }
   refresh();
   redirect(`/print/${id}`);
+}
+
+/** Delete a print (restorable from Change history). */
+export async function deletePrintAction(id: number) {
+  const user = await requireUser();
+  await deleteJob(db(), id, user.id);
+  refresh();
+  redirect("/prints?deleted=1");
 }

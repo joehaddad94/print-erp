@@ -8,6 +8,7 @@ import {
   editLog,
   machines,
   orderItems,
+  printJobItems,
   printJobs,
   products,
   recipes,
@@ -19,6 +20,7 @@ import { seed } from "@/db/seed";
 import { expenseSchema } from "@/server/expenses/schema";
 import { createExpense } from "@/server/expenses/service";
 import {
+  deleteJob,
   editFinishedJob,
   finishJob,
   getJob,
@@ -30,6 +32,8 @@ import {
   type FinishFormInput,
 } from "@/server/printing/service";
 import { addLine, createOrder, setStatus } from "@/server/orders/service";
+import { restoreChange } from "@/server/history/service";
+import { setPassword } from "@/server/auth/service";
 import { importSchema } from "@/server/recipes/schema";
 import { importRecipe } from "@/server/recipes/service";
 import { setSetting } from "@/server/settings/service";
@@ -472,5 +476,115 @@ describe("Prints list (Dec 3)", () => {
     expect(after.status).toBe("done");
     expect(after.good).toBe(4);
     expect(after.editedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("Change a print's product, delete a print (Dec 3)", () => {
+  const start = (recipeId: number) =>
+    startJob(db, { recipeId, machineId: printer, filamentId: pla, secondFilamentId: null, firstFilamentGrams: null });
+  const finished = async (recipeId: number) => {
+    const id = await start(recipeId);
+    await finishJob(db, id, finishInput(await getJob(db, id)));
+    return id;
+  };
+  const order = async (productId: number, qty: number, dueOn: string) => {
+    const id = await createOrder(db, {
+      channel: "whatsapp",
+      customerId: null,
+      newCustomerName: null,
+      dueOn,
+      currency: "USD",
+      rateToUsd: 1,
+      deliveryCharge: null,
+      deliveredBy: null,
+      notes: null,
+    });
+    return addLine(db, id, { productId, quantity: qty, unitPrice: null, customization: null });
+  };
+  const reserved = async (lineId: number) =>
+    (await db.select().from(orderItems).where(eq(orderItems.id, lineId)))[0]!.qtyReserved;
+
+  it("product change moves the pieces and their cost to the other product, and is logged", async () => {
+    const r = await recipe("Croix", 8, ["1", "2", "3", "4"]);
+    await recipe("Star", 5, ["1"]);
+    const id = await finished(r.id);
+    const croix = await productStock("Croix");
+    const [star] = await db.select().from(products).where(eq(products.name, "Star"));
+    const job = (await getJob(db, id))!;
+    const unit = job.items[0]!.line.unitCostUsd!;
+    await editFinishedJob(db, id, finishInput(job, { products: { [job.items[0]!.line.id]: star!.id } }));
+    expect(await onHand(db, croix.id)).toBe(0);
+    const starStock = await productStock("Star");
+    expect(await onHand(db, starStock.id)).toBe(4);
+    close(await currentAverage(db, starStock.id), unit);
+    const [line] = await db.select().from(printJobItems).where(eq(printJobItems.id, job.items[0]!.line.id));
+    expect(line!.productId).toBe(star!.id);
+    const log = await db.select().from(editLog);
+    expect(log.map((l) => `${l.tableName}.${l.field}`)).toEqual(
+      expect.arrayContaining(["print_job_items.product_id", "stock_movements.stock_item_id"]),
+    );
+  });
+
+  it("delete a finished print: pieces out, filament back, late reservations released; restore puts it all back", async () => {
+    const r = await recipe("Croix", 8, ["1", "2", "3", "4"]);
+    const first = await finished(r.id); // 4 pieces
+    const croix = await productStock("Croix");
+    const [p] = await db.select().from(products).where(eq(products.name, "Croix"));
+    await db.update(products).set({ salePriceUsd: 3 }).where(eq(products.id, p!.id));
+    const soon = await order(p!.id, 2, "2026-12-05");
+    const late = await order(p!.id, 2, "2026-12-20");
+    expect([await reserved(soon), await reserved(late)]).toEqual([2, 2]);
+    const second = await finished(r.id); // 4 more, 8 on hand, 4 reserved
+    // 7 of 8 go (sold or used): deleting the second print leaves 1 - 4 = -3.
+    await db.insert(stockMovements).values({ stockItemId: croix.id, amount: -3, reason: "count", movedAt: new Date() });
+    expect(await onHand(db, croix.id)).toBe(5);
+    await deleteJob(db, second);
+    expect(await onHand(db, croix.id)).toBe(1);
+    close(await onHand(db, pla), 1000 - 8);
+    expect(await getJob(db, second)).toBeNull();
+    // 1 on hand: the order due last gives both pieces back, the one due soon keeps 1.
+    expect([await reserved(soon), await reserved(late)]).toEqual([1, 0]);
+    expect((await listJobs(db)).map((j) => j.id)).toEqual([first]);
+
+    const [del] = await db
+      .select()
+      .from(editLog)
+      .where(and(eq(editLog.tableName, "print_jobs"), eq(editLog.rowId, second), eq(editLog.action, "delete")));
+    expect(await restoreChange(db, del!.id, await setPassword(db, "joe", "correct horse battery"))).toEqual({
+      ok: true,
+    });
+    expect(await onHand(db, croix.id)).toBe(5);
+    close(await onHand(db, pla), 1000 - 16);
+    expect((await getJob(db, second))!.items).toHaveLength(1);
+    expect([await reserved(soon), await reserved(late)]).toEqual([2, 2]);
+    expect(await restoreChange(db, del!.id, await setPassword(db, "joe", "correct horse battery"))).toEqual({
+      ok: false,
+      error: "That print isn't deleted any more.",
+    });
+  });
+
+  it("allows a delete that takes stock below zero (pieces already sold, Joe Dec 3)", async () => {
+    const r = await recipe("Croix", 8, ["1", "2", "3", "4"]);
+    const id = await finished(r.id);
+    const croix = await productStock("Croix");
+    await db.insert(stockMovements).values({ stockItemId: croix.id, amount: -3, reason: "sale", movedAt: new Date() });
+    await deleteJob(db, id);
+    expect(await onHand(db, croix.id)).toBe(-3);
+  });
+
+  it("delete a running print frees the printer; restore refuses while it's busy again", async () => {
+    const r = await recipe("Croix", 8, ["1", "2", "3", "4"]);
+    const running = await start(r.id);
+    await deleteJob(db, running);
+    close(await onHand(db, pla), 1000);
+    const next = await start(r.id);
+    const [del] = await db
+      .select()
+      .from(editLog)
+      .where(and(eq(editLog.tableName, "print_jobs"), eq(editLog.rowId, running), eq(editLog.action, "delete")));
+    expect(await restoreChange(db, del!.id, await setPassword(db, "joe", "correct horse battery"))).toEqual({
+      ok: false,
+      error: `That printer is busy with print #${next}. Finish it first.`,
+    });
   });
 });
