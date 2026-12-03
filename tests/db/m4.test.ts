@@ -22,6 +22,7 @@ import {
   editFinishedJob,
   finishJob,
   getJob,
+  listJobs,
   PrintError,
   startJob,
   startJobFromFile,
@@ -418,5 +419,58 @@ describe("R4 finished pieces go to open orders, due soonest first", () => {
     expect([await reserved(soon), await reserved(later), await reserved(quote), await reserved(undated)]).toEqual([
       2, 1, 0, 0,
     ]);
+  });
+});
+
+describe("Prints list (Dec 3)", () => {
+  const start = (recipeId: number) =>
+    startJob(db, { recipeId, machineId: printer, filamentId: pla, secondFilamentId: null, firstFilamentGrams: null });
+
+  it("every job newest first, with status, pieces, grams and cost; an edit updates cost, stock and status", async () => {
+    const r = await recipe("Croix", 8, ["1", "2", "3", "4"]);
+    const done = await start(r.id);
+    await finishJob(db, done, finishInput(await getJob(db, done)));
+    const partial = await start(r.id);
+    let job = (await getJob(db, partial))!;
+    await finishJob(db, partial, finishInput(job, { good: { [job.items[0]!.line.id]: 3 } }));
+    const failed = await start(r.id);
+    job = (await getJob(db, failed))!;
+    await finishJob(
+      db,
+      failed,
+      finishInput(job, { stoppedAtPct: 50, failureReason: "Spaghetti", good: { [job.items[0]!.line.id]: 0 } }),
+    );
+    const running = await start(r.id);
+
+    const rows = await listJobs(db);
+    expect(rows.map((j) => [j.id, j.status])).toEqual([
+      [running, "printing"],
+      [failed, "failed"],
+      [partial, "partial"],
+      [done, "done"],
+    ]);
+    const byId = new Map(rows.map((j) => [j.id, j]));
+    expect(byId.get(done)).toMatchObject({ title: "Croix", planned: 4, good: 4, machineName: expect.any(String) });
+    expect(byId.get(done)!.grams).toBeCloseTo(8, 5);
+    expect(byId.get(failed)!.grams).toBeCloseTo(4, 5);
+    expect(byId.get(failed)!.failureReason).toBe("Spaghetti");
+    expect(byId.get(running)!.jobCostUsd).toBeNull();
+    expect(byId.get(done)!.jobCostUsd).toBeGreaterThan(0);
+    expect(byId.get(partial)!.editedAt).toBeNull();
+
+    // Edit the partial print to all 4 good: stock +1, no waste, status becomes done, marked edited.
+    const stock = await productStock("Croix");
+    const before = await onHand(db, stock.id);
+    job = (await getJob(db, partial))!;
+    const wasteBefore = job.wasteCostUsd!;
+    expect(wasteBefore).toBeGreaterThan(0);
+    await editFinishedJob(db, partial, finishInput(job));
+    expect(await onHand(db, stock.id)).toBe(before + 1);
+    // Allowance method: the unit cost stays, the missed piece's cost leaves waste.
+    expect((await getJob(db, partial))!.wasteCostUsd).toBe(0);
+    const after = (await listJobs(db)).find((j) => j.id === partial)!;
+    expect(after.status).toBe("done");
+    expect(after.good).toBe(4);
+    expect(after.editedAt).toBeInstanceOf(Date);
   });
 });

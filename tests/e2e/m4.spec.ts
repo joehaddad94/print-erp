@@ -1,7 +1,7 @@
 import { expect, test } from "./test";
 import { eq } from "drizzle-orm";
 import { printJobs, recipeItems, recipes } from "@/db/schema";
-import { startJob } from "@/server/printing/service";
+import { finishJob, getJob, startJob } from "@/server/printing/service";
 import { withDb } from "./db";
 import { checkPage, costPanel, fillStart, login, pickIn, runningPrint } from "./helpers";
 import { setup } from "./seed";
@@ -206,4 +206,75 @@ test("S-02 a long slicer file name is kept whole as the recipe and product name 
   await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
   const saved = await withDb((db) => db.select().from(recipes).where(eq(recipes.name, long)));
   expect(saved).toHaveLength(1);
+});
+
+test("Prints list: every print with its status; search, filters, Finish and Edit", async ({ page }, info) => {
+  const s = await setup(`prints-${info.project.name}`);
+  const product = s.recipe.replace(/ · v\d+$/, "");
+  const start = () =>
+    withDb((db) =>
+      startJob(db, {
+        recipeId: s.recipeId,
+        machineId: s.printerId,
+        filamentId: s.filamentId,
+        secondFilamentId: null,
+        firstFilamentGrams: null,
+      }),
+    );
+  const done = await start();
+  await withDb(async (db) => {
+    const job = (await getJob(db, done))!;
+    await finishJob(db, done, {
+      hours: 1.8,
+      hoursSource: "gcode_estimate",
+      stoppedAtPct: 100,
+      powerCut: false,
+      failureReason: null,
+      good: Object.fromEntries(job.items.map((i) => [i.line.id, i.line.qtyPlanned])),
+      weighed: {},
+    });
+  });
+  const running = await start();
+
+  await page.goto(`/prints?q=${encodeURIComponent(product)}`);
+  await expect(page.getByRole("heading", { level: 1, name: "Prints" })).toBeVisible();
+  await checkPage(page);
+  const list = page.locator(':is(table, ul)[aria-label="Prints"]:visible');
+  await expect(list).toContainText(`#${running}`);
+  await expect(list).toContainText(`#${done}`);
+  await expect(list).toContainText("Printing");
+  await expect(list).toContainText("Done");
+  await expect(list).toContainText(s.printer);
+
+  await page.getByRole("navigation", { name: "Status" }).getByRole("link", { name: /^Done/ }).click();
+  await expect(page).toHaveURL(/status=done/);
+  await expect(list).toContainText(`#${done}`);
+  await expect(list).not.toContainText(`#${running}`);
+  // The printer picker shows once there is more than one printer; picking one keeps the status.
+  const printers = page.getByRole("combobox", { name: "Printer" });
+  if (await printers.count()) {
+    await printers.selectOption({ label: s.printer });
+    await expect(page).toHaveURL(new RegExp(`printer=${s.printerId}`));
+    await expect(page).toHaveURL(/status=done/);
+    await expect(list).toContainText(`#${done}`);
+  }
+
+  if (info.project.name === "desktop") {
+    await page.getByRole("link", { name: `Edit print #${done}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/print/${done}\\?edit=1$`));
+    await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
+  } else {
+    await list.getByRole("link", { name: new RegExp(`#${done}`) }).click();
+    await expect(page).toHaveURL(new RegExp(`/print/${done}$`));
+    await expect(page.getByRole("link", { name: "Back to Prints" })).toBeVisible();
+    await page.getByRole("link", { name: "Edit" }).click();
+    await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
+  }
+  // A running print opens Finish.
+  await page.goto(`/prints?q=${encodeURIComponent(product)}&status=printing`);
+  await list
+    .getByRole("link", { name: new RegExp(`#${running}`) })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { name: /Finish print/ })).toBeVisible();
 });

@@ -15,6 +15,7 @@ const STATIC = [
   "/print",
   "/orders",
   "/orders/new",
+  "/prints",
   "/customers",
   "/recipes",
   "/recipes/import",

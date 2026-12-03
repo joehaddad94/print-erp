@@ -52,6 +52,8 @@ export function FilterBar({
   placeholder,
   searchLabel,
   right,
+  keep = {},
+  label = "Show",
 }: {
   base: string;
   q?: string;
@@ -61,9 +63,14 @@ export function FilterBar({
   placeholder?: string;
   searchLabel?: string;
   right?: ReactNode;
+  /** Other filters to keep when switching pills (a second row of pills). */
+  keep?: Record<string, string | undefined>;
+  /** Accessible name of the pills, when a screen has more than one row. */
+  label?: string;
 }) {
   const href = (key: string) => {
     const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(keep)) if (v) sp.set(k, v);
     if (key) sp.set(param, key);
     if (q) sp.set("q", q);
     const s = sp.toString();
@@ -72,10 +79,15 @@ export function FilterBar({
   return (
     <div className="flex flex-wrap items-center gap-2.5">
       {placeholder ? (
-        <SearchBox q={q} placeholder={placeholder} label={searchLabel ?? placeholder} keep={{ [param]: current }} />
+        <SearchBox
+          q={q}
+          placeholder={placeholder}
+          label={searchLabel ?? placeholder}
+          keep={{ ...keep, [param]: current }}
+        />
       ) : null}
       {options.length ? (
-        <nav aria-label="Show" className="flex flex-wrap gap-1.5">
+        <nav aria-label={label} className="flex flex-wrap gap-1.5">
           {options.map((o) => {
             const on = (current ?? "") === o.key;
             return (

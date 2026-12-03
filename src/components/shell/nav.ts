@@ -25,6 +25,7 @@ export const NAV: NavGroup[] = [
     items: [
       { href: "/", label: "Today", icon: "home", milestone: "M4", phone: true },
       { href: "/orders", label: "Orders", icon: "orders", milestone: "M5", phone: true },
+      { href: "/prints", label: "Prints", icon: "prints", milestone: "Dec 3" },
       { href: "/customers", label: "Customers", icon: "customers", milestone: "M5" },
       { href: "/calculator", label: "Cost calculator", icon: "calculator", milestone: "M3" },
     ],
@@ -66,5 +67,8 @@ export const findSection = (slug: string) => ALL_ITEMS.find((i) => i.href === `/
 /** Which nav item a path belongs to: "/" only matches itself; "/orders/12" matches "/orders". */
 export function isActive(href: string, pathname: string) {
   if (href === "/") return pathname === "/";
+  // Start print is only its own form; a print's page (/print/12) belongs to the Prints list.
+  if (href === START_PRINT.href) return pathname === href;
+  if (href === "/prints" && /^\/print\/\d/.test(pathname)) return true;
   return pathname === href || pathname.startsWith(`${href}/`);
 }
