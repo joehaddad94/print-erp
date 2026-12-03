@@ -11,7 +11,16 @@ import { formatMoney } from "@/lib/money";
 import type { FormState } from "@/server/form";
 import { computeFinish, type JobForFinish } from "@/server/printing/compute";
 
-type Item = { id: number; name: string; qtyPlanned: number; kind?: string; gramsPerPiece?: number };
+type Item = {
+  id: number;
+  name: string;
+  qtyPlanned: number;
+  kind?: string;
+  gramsPerPiece?: number;
+  productId?: number;
+  /** Edit: a warning shown under the product picker (pieces already sold or used). */
+  moveNote?: string;
+};
 type Filament = {
   id: number;
   name: string;
@@ -50,6 +59,7 @@ export function FinishForm({
   defaults,
   submitLabel,
   cancelHref = "/",
+  products,
 }: {
   action: (prev: FormState, fd: FormData) => Promise<FormState>;
   job: JobForFinish;
@@ -59,6 +69,8 @@ export function FinishForm({
   defaults: FinishDefaults;
   submitLabel: string;
   cancelHref?: string;
+  /** Edit only: lets each line go to stock as another product (a print logged under the wrong one). */
+  products?: { id: number; name: string }[];
 }) {
   const [state, formAction, pending] = useActionState(action, {});
   const v = (k: string, fallback: string) => state.values?.[k] ?? fallback;
@@ -278,6 +290,11 @@ export function FinishForm({
             One row per item on the plate, taken from the recipe. Lower a number for any piece that came out bad, even
             when the print ran to the end.
           </p>
+          {products ? (
+            <p className="text-sm text-ink-muted">
+              Logged under the wrong product? Pick the right one: its pieces move to that product&apos;s stock.
+            </p>
+          ) : null}
           <ul className="flex flex-col divide-y divide-border rounded-md border border-border">
             {items.map((i) => (
               <li key={i.id} className="flex flex-col gap-1 px-3 py-2">
@@ -289,7 +306,23 @@ export function FinishForm({
                     <Icon name="products" size={16} />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <b className="truncate font-medium">{i.name}</b>
+                    {products && i.productId ? (
+                      <select
+                        id={fid(`product-${i.id}`)}
+                        name={`product-${i.id}`}
+                        aria-label={`${i.name}: goes to stock as`}
+                        defaultValue={v(`product-${i.id}`, String(i.productId))}
+                        className="-ml-px control w-full min-w-0 truncate pr-8 font-medium"
+                      >
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <b className="truncate font-medium">{i.name}</b>
+                    )}
                     <span className="text-xs text-ink-muted">
                       {kind(i.kind)} · {i.qtyPlanned} on the plate
                       {i.gramsPerPiece ? ` · ${grams(i.gramsPerPiece)} g each` : ""}
@@ -309,6 +342,7 @@ export function FinishForm({
                     />
                   </span>
                 </div>
+                {products && i.moveNote ? <p className="text-sm text-warning">{i.moveNote}</p> : null}
                 {err(`good-${i.id}`) ? (
                   <p id={`${fid(`good-${i.id}`)}-error`} role="alert" className="text-sm font-medium text-danger">
                     {err(`good-${i.id}`)}

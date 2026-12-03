@@ -18,6 +18,7 @@ import {
 } from "@/db/schema";
 import { updateLogged } from "@/server/edits/engine";
 import { currentSettings, setSetting } from "@/server/settings/service";
+import { restoreDeletedJob } from "@/server/printing/service";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -106,6 +107,8 @@ const RESTORABLE: Record<string, { table?: PgTable; fields: string[]; undelete?:
 };
 
 export function canRestore(r: { tableName: string; field: string; action: string }): boolean {
+  // A deleted print comes back with its lines and stock movements (restoreDeletedJob).
+  if (r.tableName === "print_jobs" && r.action === "delete") return true;
   const rule = RESTORABLE[r.tableName];
   if (!rule) return false;
   if (r.action === "delete") return !!rule.undelete;
@@ -230,6 +233,8 @@ export async function restoreChange(db: Db, logId: number, userId: number): Prom
     if (!log) return { ok: false, error: "That change no longer exists." };
     if (!canRestore(log)) return { ok: false, error: "This kind of change can't be restored from here." };
     const reason = `Restored change #${log.id}`;
+    if (log.tableName === "print_jobs" && log.action === "delete")
+      return restoreDeletedJob(tx, log.rowId, { userId, reason });
 
     if (log.tableName === "settings") {
       const now = (await currentSettings(tx as unknown as Db))[log.field];

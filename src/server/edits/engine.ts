@@ -64,12 +64,12 @@ export async function updateLogged<T extends EditableTable>(
   return { row: row!, changed };
 }
 
-/** D13: soft delete, logged with every value the row had. */
+/** D13: soft delete, logged with every value the row had. `at` lets rows deleted together share one time. */
 export async function softDeleteLogged<T extends EditableTable>(
   tx: Tx,
   table: T,
   id: number,
-  opts: { userId?: number | null; reason?: string | null } = {},
+  opts: { userId?: number | null; reason?: string | null; at?: Date } = {},
 ) {
   const [before] = (await tx
     .select()
@@ -79,7 +79,7 @@ export async function softDeleteLogged<T extends EditableTable>(
   if (before.deletedAt) return;
   await tx
     .update(table)
-    .set({ deletedAt: new Date() } as never)
+    .set({ deletedAt: opts.at ?? new Date() } as never)
     .where(eq(table.id, id));
   await tx.insert(editLog).values({
     tableName: getTableName(table),
