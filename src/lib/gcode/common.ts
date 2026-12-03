@@ -10,6 +10,16 @@ export const num = (v: string | undefined): number | null => {
 
 export const firstOf = (v: string | undefined): string | undefined => v?.split(/[;,]/)[0]?.trim();
 
+/**
+ * Per-extruder lists ("10.00, 5.00" or "1.2m, 0.5m") summed: a multi-material plate uses every
+ * spool's grams, not the first one's. A single value is returned as is.
+ */
+export const sumOf = (v: string | undefined): number | null => {
+  const parts = (v ?? "").split(/[;,]/).map((x) => num(x.replace(/m$/i, "")));
+  const found = parts.filter((x): x is number => x != null);
+  return found.length ? Number(found.reduce((a, b) => a + b, 0).toFixed(6)) : null;
+};
+
 /** "1h 47m 30s" / "2d 3h 4m 5s" / "45m 2s" → seconds. */
 export function durationToSeconds(text: string | undefined): number | null {
   if (!text) return null;

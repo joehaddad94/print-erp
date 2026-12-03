@@ -1,11 +1,12 @@
 "use client";
 
-import { Badge, Callout, Card, Field, Input, Segmented } from "@/components/ui";
+import { Badge, Button, Callout, Card, Field, Input, Segmented } from "@/components/ui";
 import { AffixInput } from "@/components/ui/field";
 import { useFormFieldErrors } from "@/components/form/action-form";
 import { cn } from "@/lib/cn";
 import { NAME_MAX } from "@/server/form";
 import { formatDuration } from "@/lib/format";
+import { gramsCheckMessage, num } from "./grams-split";
 import { round, type GcodeImport, type ProductOption, type RecipeGroup } from "./use-gcode-import";
 
 /**
@@ -33,6 +34,7 @@ export function ImportDetails({
   const formErrors = useFormFieldErrors();
   const err = (path: string) => imp.fieldErrors[path] ?? formErrors[`recipe.${path}`];
   if (!parsed) return null;
+  const pieces = rows.reduce((n, r) => n + (num(r.qty) > 0 ? num(r.qty) : 0), 0);
   const canVersion = !imp.fixedGroup && !!versionChoices?.length;
   return (
     <>
@@ -148,7 +150,13 @@ export function ImportDetails({
               id={`${idPrefix}-item-${i}-grams`}
               label="Grams per piece"
               error={err(`items.${i}.gramsPerPiece`)}
-              hint={rows.length > 1 ? "Splits the cost when the plate has more than one product." : undefined}
+              hint={
+                rows.length > 1
+                  ? "For one piece. Splits the cost when the plate has more than one product."
+                  : num(r.qty) > 1
+                    ? "For one piece, not the whole plate."
+                    : undefined
+              }
             >
               <AffixInput
                 id={`${idPrefix}-item-${i}-grams`}
@@ -162,16 +170,20 @@ export function ImportDetails({
           </fieldset>
         ))}
         {check ? (
-          <p
-            role="status"
-            className={cn("text-sm font-medium", check.ok ? "text-success" : "text-danger")}
-            data-testid="grams-check"
-          >
-            {check.ok
-              ? `Items add up to ${round(check.sum, 2)} g of ${round(plateGrams, 2)} g.`
-              : `Items add up to ${round(check.sum, 2)} g but the ${gramsEstimated ? "plate" : "file"} uses ${round(plateGrams, 2)} g: ` +
-                `${check.gap > 0 ? "+" : ""}${round(check.gap, 2)} g (allowed ±${round(check.allowed, 2)} g).`}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p
+              role="status"
+              className={cn("min-w-0 flex-1 basis-64 text-sm font-medium", check.ok ? "text-success" : "text-danger")}
+              data-testid="grams-check"
+            >
+              {gramsCheckMessage(rows, check, plateGrams)}
+            </p>
+            {check.ok || pieces <= 0 ? null : (
+              <Button variant="secondary" onClick={imp.evenSplit}>
+                Split evenly · {round(plateGrams / pieces, 2)} g each
+              </Button>
+            )}
+          </div>
         ) : null}
       </Section>
 

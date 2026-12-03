@@ -6,15 +6,16 @@ import { findDuplicateAction } from "@/server/recipes/actions";
 import { NAME_MAX } from "@/server/form";
 import type { ImportInput } from "@/server/recipes/schema";
 import { sha256OfFile } from "./gcode-client";
+import { fillGrams, type GramsRow, num, round, splitEvenly } from "./grams-split";
+
+export { num, round };
 
 export type ProductOption = { id: number; label: string };
-export type ImportRow = {
+export type ImportRow = GramsRow & {
   objectName: string | null;
   label: string;
   productId: string;
   newName: string;
-  qty: string;
-  grams: string;
 };
 export type Duplicate = { id: number; name: string; version: number };
 /** The recipe a file becomes a new version of, with its items for pre-filling products. */
@@ -24,14 +25,11 @@ export type RecipeGroup = {
   items: { objectName: string | null; productId: number }[];
 };
 
-export const num = (s: string) => Number(s.replace(/,/g, ""));
-export const round = (n: number | null, dp = 3) => (n == null ? "" : Number(n.toFixed(dp)).toString());
-
-/** Plate rows pre-filled from the file's object lines (D40.2); one object type → grams typed for you. */
+/** Plate rows pre-filled from the file's object lines (D40.2); grams per piece filled by fillGrams. */
 function rowsFor(parsed: ParsedGcode, previous: RecipeGroup["items"]): ImportRow[] {
   const total = parsed.totalGrams ?? 0;
   const objects = parsed.objects.length ? parsed.objects : [{ rawName: "", displayName: "Item", count: 1 }];
-  return objects.map((o) => {
+  const rows = objects.map((o): ImportRow => {
     const prev = previous.find((p) => p.objectName && p.objectName === o.rawName);
     return {
       objectName: o.rawName || null,
@@ -39,9 +37,11 @@ function rowsFor(parsed: ParsedGcode, previous: RecipeGroup["items"]): ImportRow
       productId: prev ? String(prev.productId) : "",
       newName: prev ? "" : o.displayName.slice(0, NAME_MAX),
       qty: String(o.count),
-      grams: objects.length === 1 && total > 0 ? round(total / o.count) : "",
+      grams: "",
+      gramsTyped: false,
     };
   });
+  return fillGrams(rows, total);
 }
 
 /**
@@ -120,6 +120,10 @@ export function useGcodeImport({
     } else if (parsed && file) setName(defaultName(parsed, file));
   }
 
+  const gramsEstimated = !!parsed?.estimated.totalGrams;
+  const timeEstimated = !!parsed?.estimated.estimatedSeconds;
+  const plateGrams = gramsEstimated ? num(totalGrams) : (parsed?.totalGrams ?? NaN);
+
   /** Editing a field clears the server's message for it. */
   const clear = (...keys: string[]) =>
     setFieldErrors((e) =>
@@ -133,6 +137,7 @@ export function useGcodeImport({
     newName: "newProductName",
     qty: "qty",
     grams: "gramsPerPiece",
+    gramsTyped: null,
   };
   const update = (i: number, patch: Partial<ImportRow>) => {
     clear(
@@ -140,19 +145,27 @@ export function useGcodeImport({
         FIELD_OF[k as keyof ImportRow] ? [`items.${i}.${FIELD_OF[k as keyof ImportRow]}`] : [],
       ),
     );
-    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+    // Typing grams keeps them as typed; any other change re-shares the grams nobody typed.
+    const p = "grams" in patch ? { ...patch, gramsTyped: true } : patch;
+    setRows((rs) =>
+      fillGrams(
+        rs.map((r, j) => (j === i ? { ...r, ...p } : r)),
+        plateGrams,
+      ),
+    );
   };
 
-  const gramsEstimated = !!parsed?.estimated.totalGrams;
-  const timeEstimated = !!parsed?.estimated.estimatedSeconds;
-  const plateGrams = gramsEstimated ? num(totalGrams) : (parsed?.totalGrams ?? NaN);
+  /** Every piece gets the same share of the plate; clears what was typed. */
+  const evenSplit = () => {
+    clear(...rows.map((_, i) => `items.${i}.gramsPerPiece`));
+    setRows((rs) => splitEvenly(rs, plateGrams));
+  };
   const confirmedOk = (!gramsEstimated || num(totalGrams) > 0) && (!timeEstimated || num(minutes) > 0);
 
-  /** Typing a new total moves a single item's grams with it, as on first read. */
+  /** Typing a new total re-shares the grams nobody typed, as on first read. */
   function changeTotal(v: string) {
     setTotalGrams(v);
-    if (rows.length === 1 && num(v) > 0 && num(rows[0]!.qty) > 0)
-      setRows([{ ...rows[0]!, grams: round(num(v) / num(rows[0]!.qty)) }]);
+    setRows((rs) => fillGrams(rs, num(v)));
   }
 
   const filled = rows.every((r) => num(r.qty) > 0 && num(r.grams) > 0 && (r.productId || r.newName.trim()));
@@ -195,6 +208,7 @@ export function useGcodeImport({
     parsed,
     rows,
     update,
+    evenSplit,
     group,
     setGroup,
     fixedGroup: !!initialGroup,

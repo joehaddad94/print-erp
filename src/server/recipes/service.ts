@@ -103,8 +103,8 @@ export async function prepareImport(db: Db, input: ImportInput) {
   );
   if (!check.ok)
     throw new ImportError(
-      `The items add up to ${fmt(check.sum)} g but the file uses ${fmt(parsed.totalGrams)} g ` +
-        `(${check.gap > 0 ? "+" : ""}${fmt(check.gap)} g; allowed ±${fmt(check.allowed)} g).`,
+      `The pieces add up to ${fmt(check.sum)} g, but the plate uses ${fmt(parsed.totalGrams)} g: ` +
+        `${fmt(Math.abs(check.gap))} g ${check.gap > 0 ? "too much" : "missing"}. Grams per piece is for one piece.`,
       "items",
     );
 
