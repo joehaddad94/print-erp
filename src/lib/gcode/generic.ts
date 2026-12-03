@@ -1,4 +1,4 @@
-import { collectKeys, firstOf, num, plateObjects, thumbnails } from "./common";
+import { collectKeys, firstOf, num, plateObjects, thumbnails, sumOf } from "./common";
 import type { GcodeChunks, GcodeParser, ParsedGcode } from "./types";
 
 /**
@@ -30,8 +30,8 @@ export const genericParser: GcodeParser = {
       colour: firstOf(raw["filament_colour"]) || null,
       layerHeightMm: num(raw["layer_height"]),
       totalLayers: null,
-      totalGrams: num(raw["total filament used [g]"]) ?? num(firstOf(raw["filament used [g]"])),
-      totalMm: num(firstOf(raw["filament used [mm]"])),
+      totalGrams: num(raw["total filament used [g]"]) ?? sumOf(raw["filament used [g]"]),
+      totalMm: sumOf(raw["filament used [mm]"]),
       totalCm3: num(firstOf(raw["filament used [cm3]"])),
       estimatedSeconds: null,
       nozzleTempC: num(firstOf(raw["temperature"] ?? raw["nozzle_temperature"])),

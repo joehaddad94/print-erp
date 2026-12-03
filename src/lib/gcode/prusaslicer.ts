@@ -1,4 +1,4 @@
-import { collectKeys, durationToSeconds, firstOf, num, plateObjects, thumbnails } from "./common";
+import { collectKeys, durationToSeconds, firstOf, num, plateObjects, thumbnails, sumOf } from "./common";
 import type { GcodeChunks, GcodeParser, ParsedGcode } from "./types";
 
 /**
@@ -54,9 +54,9 @@ export const prusaSlicerParser: GcodeParser = {
       layerHeightMm: num(raw["layer_height"]),
       // PrusaSlicer doesn't write a layer count; counting would mean scanning every move.
       totalLayers: null,
-      totalGrams: num(raw["total filament used [g]"]) ?? num(firstOf(raw["filament used [g]"])),
-      totalMm: num(firstOf(raw["filament used [mm]"])),
-      totalCm3: num(firstOf(raw["filament used [cm3]"])),
+      totalGrams: num(raw["total filament used [g]"]) ?? sumOf(raw["filament used [g]"]),
+      totalMm: sumOf(raw["filament used [mm]"]),
+      totalCm3: sumOf(raw["filament used [cm3]"]),
       estimatedSeconds: durationToSeconds(raw["estimated printing time (normal mode)"]),
       nozzleTempC: num(firstOf(raw["temperature"])),
       bedTempC: num(firstOf(raw["bed_temperature"])),

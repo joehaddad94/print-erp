@@ -106,7 +106,7 @@ test("R-01/R-02 croix imports as 1 item × 4 with no typing; download returns th
   const bytes = fixtureBuffer("croix");
   await page.goto("/recipes/import");
   await chooseFile(page, "new croix_PLA_1h8m.gcode", bytes);
-  await expect(page.getByTestId("grams-check")).toContainText("Items add up to 8.47 g of 8.47 g.");
+  await expect(page.getByTestId("grams-check")).toContainText("The pieces add up to 8.47 g, the plate uses 8.47 g.");
   await expect(page.getByLabel("Pieces on plate")).toHaveValue("4");
   await checkPage(page);
   await page.getByRole("button", { name: "Save recipe" }).click();
@@ -129,7 +129,7 @@ test("R-05/R-06/R-04 two items must add up; same file is refused; overrides are 
   await page.getByLabel("Grams per piece").first().fill("3");
   await page.getByLabel("Grams per piece").last().fill("3");
   await expect(page.getByTestId("grams-check")).toContainText(
-    "Items add up to 6 g but the file uses 10 g: -4 g (allowed ±2 g).",
+    "The pieces add up to 6 g, but the plate uses 10 g: 4 g missing.",
   );
   await expect(save).toBeDisabled();
   await page.getByLabel("Grams per piece").first().fill("4");

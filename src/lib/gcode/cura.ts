@@ -1,4 +1,4 @@
-import { DEFAULT_DIAMETER_MM, densityFor, firstOf, gramsFromMm, num } from "./common";
+import { DEFAULT_DIAMETER_MM, densityFor, gramsFromMm, num, sumOf } from "./common";
 import type { GcodeChunks, GcodeParser, ParsedGcode } from "./types";
 
 /**
@@ -29,7 +29,7 @@ export const curaParser: GcodeParser = {
     }
 
     const generated = head.match(/Generated with Cura\S*\s+([\d.]+)/i);
-    const metres = num(firstOf(raw["Filament used"])?.replace(/m$/, ""));
+    const metres = sumOf(raw["Filament used"]);
     const totalMm = metres == null ? null : Number((metres * 1000).toFixed(2));
     const material = raw["material_type"] ?? null;
     const diameter = num(raw["material_diameter"]) ?? DEFAULT_DIAMETER_MM;

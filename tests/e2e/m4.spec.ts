@@ -1,11 +1,11 @@
 import { expect, test } from "./test";
 import { eq } from "drizzle-orm";
-import { printJobs, recipes } from "@/db/schema";
+import { printJobs, recipeItems, recipes } from "@/db/schema";
 import { startJob } from "@/server/printing/service";
 import { withDb } from "./db";
 import { checkPage, costPanel, fillStart, login, pickIn, runningPrint } from "./helpers";
 import { setup } from "./seed";
-import { syntheticGcode } from "../support/synthetic-gcode";
+import { syntheticGcode, syntheticPrusaGcode } from "../support/synthetic-gcode";
 
 test.beforeEach(async ({ page }) => {
   await login(page);
@@ -105,7 +105,7 @@ test("S-01 Start from a .gcode file: saved as a recipe when the print starts; th
   await page.getByRole("radio", { name: "G-code file" }).check();
   await page.locator('input[type="file"]').setInputFiles(file);
   await expect(page.getByLabel("Recipe name")).toHaveValue(`croix-${tag}`);
-  await expect(page.getByTestId("grams-check")).toContainText("Items add up to 20 g of 20 g.");
+  await expect(page.getByTestId("grams-check")).toContainText("The pieces add up to 20 g, the plate uses 20 g.");
   await fillStart(page, { printer: s.printer });
   // Several PLA filaments are in stock, so none is picked for a new file (Joe, Nov 26).
   await expect(page.getByRole("group", { name: "Filament", exact: true }).getByRole("combobox")).toBeVisible();
@@ -129,6 +129,57 @@ test("S-01 Start from a .gcode file: saved as a recipe when the print starts; th
   await page.locator('input[type="file"]').setInputFiles(file);
   await expect(page.getByRole("status").filter({ hasText: "Already saved" })).toContainText(`croix-${tag} v1`);
   await expect(page.getByLabel("Recipe name")).toHaveCount(0);
+});
+
+test("S-03 a 5-up plate the file can't count: grams per piece follow the pieces; Split evenly (Joe, Dec 3)", async ({
+  page,
+}, info) => {
+  const s = await setup(`s03-${info.project.name}`);
+  const tag = `betta-floater_5up-${info.project.name}-${Date.now()}`;
+  // PrusaSlicer with "Label objects" off: no object lines, so the file says 1 piece.
+  const file = {
+    name: `${tag}.gcode`,
+    mimeType: "text/x-gcode",
+    buffer: Buffer.from(syntheticPrusaGcode({ totalGrams: 55.83 })),
+  };
+  await page.goto("/print");
+  await page.getByRole("radio", { name: "G-code file" }).check();
+  await page.locator('input[type="file"]').setInputFiles(file);
+  const pieces = page.getByLabel("Pieces on plate");
+  const grams = page.getByLabel("Grams per piece");
+  const status = page.getByTestId("grams-check");
+  await expect(grams).toHaveValue("55.83");
+  await pieces.fill("5");
+  await expect(grams).toHaveValue("11.166");
+  await expect(status).toContainText("The pieces add up to 55.83 g, the plate uses 55.83 g.");
+
+  // The whole plate typed as one piece's grams: named plainly, fixed in one click.
+  await grams.fill("55.83");
+  await expect(status).toContainText(
+    "55.83 g is the whole plate. Grams per piece is for one piece: 55.83 g ÷ 5 = 11.17 g.",
+  );
+  const save = page.getByRole("button", { name: "Save recipe and start print" });
+  await page.getByRole("button", { name: "Split evenly · 11.17 g each" }).click();
+  await expect(grams).toHaveValue("11.166");
+  await expect(page.getByRole("button", { name: /Split evenly/ })).toHaveCount(0);
+  await pieces.fill("4");
+  await expect(grams).toHaveValue("13.957");
+  await pieces.fill("5");
+
+  // The cost panel fills in once a printer and filament are chosen.
+  await expect(page.getByRole("region", { name: "Cost of this print" })).toContainText("Choose a printer and filament");
+  await fillStart(page, { printer: s.printer });
+  await pickIn(page, "Filament", s.filament);
+  await expect(page.getByRole("region", { name: "Cost of this print" })).toContainText(/Job cost\s*\$\d/);
+  await expect(page.getByRole("region", { name: "Cost of this print" })).toContainText("Per piece (5 on the plate)");
+  await checkPage(page);
+  await save.click();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  const items = await withDb(async (db) => {
+    const [r] = await db.select().from(recipes).where(eq(recipes.name, tag));
+    return db.select().from(recipeItems).where(eq(recipeItems.recipeId, r!.id));
+  });
+  expect(items.map((i) => [Number(i.qtyOnPlate), Number(i.gramsPerPiece)])).toEqual([[5, 11.166]]);
 });
 
 test("S-02 a long slicer file name is kept whole as the recipe and product name (Joe, Nov 28)", async ({

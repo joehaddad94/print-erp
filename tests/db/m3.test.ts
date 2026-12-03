@@ -108,7 +108,7 @@ describe("D17 grams check", () => {
       items: [{ productId: null, newProductName: "Clip", objectName: null, qty: 2, gramsPerPiece: 7 }],
     });
     await expect(importRecipe(db, bad)).rejects.toThrow(
-      "The items add up to 14 g but the file uses 10 g (+4 g; allowed ±2 g).",
+      "The pieces add up to 14 g, but the plate uses 10 g: 4 g too much. Grams per piece is for one piece.",
     );
     expect(await db.select().from(recipes)).toHaveLength(0);
     expect(await db.select().from(products)).toHaveLength(0);
