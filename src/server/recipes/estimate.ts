@@ -1,5 +1,6 @@
 import { costShares, jobCost, unitCost, type JobCost, type MissingInput } from "@/lib/cost";
 import type { CostInputs } from "@/server/calculator/service";
+import type { FilamentSplitLine } from "@/lib/filament-split";
 
 export type RecipeForEstimate = {
   material: string | null;
@@ -7,6 +8,8 @@ export type RecipeForEstimate = {
   gramsOverride: number | null;
   estimatedSeconds: number | null;
   wasteAllowancePctOverride: number | null;
+  /** Filament per part (Dec 4): a chosen filament is priced at its own average cost. */
+  split?: FilamentSplitLine[];
 };
 
 export type RecipeEstimate = {
@@ -38,8 +41,12 @@ export function recipeEstimate(
   const printer = inputs.printers[0];
   if (grams == null || hours == null || !items.length)
     return { grams, hours, job: null, missing: [], perPiece: items.map(() => null) };
+  const own = (id: number | null) =>
+    id == null ? costPerGram : (inputs.filaments.find((f) => f.id === id)?.costPerGramUsd ?? null);
   const res = jobCost({
-    filaments: [{ grams, costPerGramUsd: costPerGram }],
+    filaments: r.split?.some((l) => l.filamentId != null)
+      ? r.split.map((l) => ({ grams: l.grams, costPerGramUsd: own(l.filamentId) }))
+      : [{ grams, costPerGramUsd: costPerGram }],
     hours,
     powerKw: printer?.powerKw ?? null,
     kwhPriceUsd: inputs.kwhPriceUsd,

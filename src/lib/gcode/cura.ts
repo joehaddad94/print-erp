@@ -63,6 +63,7 @@ export const curaParser: GcodeParser = {
       objects: [],
       thumbnails: [],
       rawHeader: raw,
+      colourChanges: [],
       estimated:
         totalMm == null
           ? {}

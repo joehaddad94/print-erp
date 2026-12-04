@@ -20,6 +20,16 @@ export const importItemSchema = z
     path: ["productId"],
   });
 
+/** One part of the plate on one filament (Dec 4), as typed on the recipe or at Start print. */
+export const splitLineSchema = z.object({
+  grams: z.number({ error: "Enter the grams" }).positive("Grams must be more than 0"),
+  filamentId: z.number().int().positive().nullable(),
+  fromZ: z.number().nonnegative().nullable().optional(),
+});
+
+/** Filament per part: one line at least, at most 32 colour changes. */
+export const splitSchema = z.array(splitLineSchema).min(1, "Add at least one filament").max(32);
+
 /** Sent by the import screen as one JSON field after the file is uploaded. */
 export const importSchema = z.object({
   fileUrl: z.string().min(1).max(2000),
@@ -37,6 +47,8 @@ export const importSchema = z.object({
     .nullable()
     .transform((v) => v || null),
   items: z.array(importItemSchema).min(1, "Add at least one item"),
+  /** Filament per part, when chosen at Start print from a file (Dec 4). Grams are the file's. */
+  filamentSplit: splitSchema.nullable().optional(),
   /** Joe's values for what the file didn't state. Ignored for values the file does state. */
   confirmed: z
     .object({

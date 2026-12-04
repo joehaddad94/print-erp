@@ -47,6 +47,7 @@ export const genericParser: GcodeParser = {
       thumbnails: thumbnails(head),
       rawHeader: raw,
       estimated: {},
+      colourChanges: [],
     };
   },
 };

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Badge } from "./badge";
+import { describeSplit } from "@/lib/filament-split";
 
 const when = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Beirut" });
 
@@ -42,7 +43,8 @@ type Entry = {
   action: "edit" | "delete";
 };
 
-const show = (v: unknown) => (v == null || v === "" ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
+const show = (v: unknown) =>
+  v == null || v === "" ? "—" : typeof v === "object" ? (describeSplit(v) ?? JSON.stringify(v)) : String(v);
 
 /** One entry's change history (D13), newest first. */
 export function HistoryList({ entries }: { entries: Entry[] }) {

@@ -3,6 +3,7 @@ import { buttonClass } from "@/components/ui/button";
 import { Link } from "@/components/ui/link";
 import { db } from "@/db";
 import { cn } from "@/lib/cn";
+import { describeSplit } from "@/lib/filament-split";
 import { listPeople } from "@/server/auth/service";
 import { requireOwner } from "@/server/auth/session";
 import { restoreChangeAction } from "@/server/history/actions";
@@ -15,12 +16,11 @@ const PERIODS = [
   { key: "month", label: "This month" },
   { key: "all", label: "All time" },
 ] as const;
-
 const one = (v: string | string[] | undefined) => (typeof v === "string" && v ? v : undefined);
 
 function show(v: unknown) {
   if (v == null || v === "") return null;
-  if (typeof v === "object") return JSON.stringify(v);
+  if (typeof v === "object") return describeSplit(v) ?? JSON.stringify(v);
   return String(v);
 }
 

@@ -1,4 +1,6 @@
 import { sql } from "drizzle-orm";
+import type { ColourPart } from "../../lib/gcode/types";
+import type { FilamentSplitLine } from "../../lib/filament-split";
 import {
   boolean,
   check,
@@ -143,8 +145,18 @@ export const recipes = pgTable(
       .$type<Partial<Record<"totalGrams" | "estimatedSeconds", string>>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /**
+     * The file's filament split at each colour change (Dec 4), never edited. [] = one filament all
+     * the way; null = not read yet (recipes imported before Dec 4 are read on first view).
+     */
+    colourChanges: jsonb("colour_changes").$type<ColourPart[]>(),
     // Overrides (D15): edited in place, logged, future jobs only
     gramsOverride: qty("grams_override"),
+    /**
+     * Joe's filament per part, in print order (Dec 4): grams and the filament each part uses.
+     * null = the file's split with no filament chosen. Its grams add up to the plate's grams.
+     */
+    filamentSplit: jsonb("filament_split").$type<FilamentSplitLine[]>(),
     wasteAllowancePctOverride: qty("waste_allowance_pct_override"),
     labourMinutes: qty("labour_minutes"),
     stepsAndTips: text("steps_and_tips"),

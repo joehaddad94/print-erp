@@ -89,6 +89,7 @@ const RESTORABLE: Record<string, { table?: PgTable; fields: string[]; undelete?:
     fields: [
       "name",
       "grams_override",
+      "filament_split",
       "waste_allowance_pct_override",
       "labour_minutes",
       "steps_and_tips",
@@ -125,6 +126,7 @@ const FIELD_LABELS: Record<string, string> = {
   rate_to_usd: "Rate",
   qty_reserved: "Reserved",
   grams_override: "Grams",
+  filament_split: "Filament per colour",
   labour_minutes: "Hands-on minutes",
   avg_power_kw: "Power",
   expected_life_hours: "Expected life",

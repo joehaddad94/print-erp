@@ -46,7 +46,16 @@ export type ParsedGcode = {
    * 1.75 mm filament, PLA at 1.24 g/cm³"). Empty when every value was read from the file.
    */
   estimated: Partial<Record<EstimatedField, string>>;
+  /**
+   * The plate's filament split at each colour change, in print order (Joe, Dec 4), e.g. a blade
+   * printed black, then wood, then red. Empty when the file never stops for a new filament.
+   * Grams add up to `totalGrams`.
+   */
+  colourChanges: ColourPart[];
 };
+
+/** One stretch of the print on one filament. `fromZ` = height it starts at (null = from the bed). */
+export type ColourPart = { grams: number; fromZ: number | null; tool: number | null };
 
 /** The three parts of a file a parser reads. Moves are never parsed. */
 export type GcodeChunks = { head: string; tail: string; objectLines: string[] };

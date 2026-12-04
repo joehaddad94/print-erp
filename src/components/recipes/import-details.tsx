@@ -48,6 +48,28 @@ export function ImportDetails({
           {timeEstimated ? null : <Spec label="Print time">{formatDuration(parsed.estimatedSeconds)}</Spec>}
           {gramsEstimated ? null : <Spec label="Filament per plate">{round(parsed.totalGrams ?? 0, 2)} g</Spec>}
         </dl>
+        {parsed.colourChanges.length > 1 ? (
+          <Callout
+            tone="info"
+            title={`${parsed.colourChanges.length} colours: the file changes filament ${parsed.colourChanges.length - 1} time${parsed.colourChanges.length === 2 ? "" : "s"}`}
+          >
+            <ol aria-label="Filament per colour" className="tabular-nums">
+              {parsed.colourChanges.map((c, i) => (
+                <li key={i}>
+                  Part {i + 1}: {round(c.grams, 2)} g{" "}
+                  <span className="text-ink-muted">
+                    · {i === 0 ? "from the bed" : c.fromZ != null ? `from ${round(c.fromZ, 2)} mm` : "after the change"}
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <p className="pt-1 text-xs">
+              {nested
+                ? "Choose the filament of each part below."
+                : "Choose the filament of each part on the recipe or at Start print."}
+            </p>
+          </Callout>
+        ) : null}
         {gramsEstimated || timeEstimated ? (
           <>
             <Callout tone="warning" title="Check the estimated values">

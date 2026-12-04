@@ -72,6 +72,7 @@ export const prusaSlicerParser: GcodeParser = {
       thumbnails: thumbnails(head),
       rawHeader: raw,
       estimated: {},
+      colourChanges: [],
     };
   },
 };

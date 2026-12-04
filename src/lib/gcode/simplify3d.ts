@@ -62,6 +62,7 @@ export const simplify3dParser: GcodeParser = {
       thumbnails: [],
       rawHeader: raw,
       estimated: {},
+      colourChanges: [],
     };
   },
 };

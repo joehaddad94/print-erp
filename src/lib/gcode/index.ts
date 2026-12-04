@@ -5,7 +5,7 @@ import { genericParser } from "./generic";
 import { scanMotion, type MotionTotals } from "./motion";
 import { prusaSlicerParser } from "./prusaslicer";
 import { simplify3dParser } from "./simplify3d";
-import { GcodeFormatError, type GcodeChunks, type GcodeParser, type ParsedGcode } from "./types";
+import { GcodeFormatError, type ColourPart, type GcodeChunks, type GcodeParser, type ParsedGcode } from "./types";
 
 export * from "./types";
 export { densityFor, durationToSeconds, gramsFromMm, plateObjects, printerModelsMatch } from "./common";
@@ -89,8 +89,10 @@ export async function readGcodeChunks(file: Blob): Promise<GcodeChunks> {
  */
 export async function parseGcodeFile(file: Blob): Promise<ParsedGcode> {
   const parsed = parseGcodeChunks(await readGcodeChunks(file));
-  if (parsed.totalGrams != null && parsed.estimatedSeconds != null) return parsed;
+  // The moves are always walked now: colour changes sit in the middle of the file (Dec 4).
   const motion = await scanMotion(file);
+  if (parsed.totalGrams != null && parsed.estimatedSeconds != null)
+    return { ...parsed, colourChanges: colourParts(motion, parsed.totalGrams) };
   if (parsed.parser === "generic_gcode" && motion.extrudedMm <= 0)
     throw new GcodeFormatError(
       `This doesn't look like a G-code print file: it has no extrusion moves. Export plain .gcode from your slicer (for example ${SUPPORTED_SLICERS}).`,
@@ -118,6 +120,26 @@ export function fillFromMotion(parsed: ParsedGcode, motion: MotionTotals): Parse
     out.estimated.estimatedSeconds =
       "Worked out from the moves at their set speeds. Real prints usually take longer (the printer slows for corners).";
   }
+  out.colourChanges = out.totalGrams != null ? colourParts(motion, out.totalGrams) : [];
+  return out;
+}
+
+/**
+ * Pure: the plate's grams split at each colour change, in the share of filament each part pushes.
+ * Grams are rounded to 0.1 g and the last part takes the rounding, so they add up to the total.
+ * Empty when the file has one part only.
+ */
+export function colourParts(motion: MotionTotals, totalGrams: number): ColourPart[] {
+  const segs = motion.segments ?? [];
+  const mm = segs.reduce((s, p) => s + p.mm, 0);
+  if (segs.length < 2 || mm <= 0) return [];
+  const out = segs.map((p) => ({
+    grams: Math.round(((totalGrams * p.mm) / mm) * 10) / 10,
+    fromZ: p.fromZ == null ? null : Math.round(p.fromZ * 100) / 100,
+    tool: p.tool,
+  }));
+  const rest = out.slice(0, -1).reduce((s, p) => s + p.grams, 0);
+  out[out.length - 1]!.grams = Math.round((totalGrams - rest) * 100) / 100;
   return out;
 }
 

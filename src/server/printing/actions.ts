@@ -23,13 +23,45 @@ function refresh() {
     revalidatePath(p);
 }
 
-const startSchema = z.object({
-  recipeId: f.id("a recipe"),
+/** Filament per part (Dec 4), sent as one JSON field by the Start screen's filament list. */
+const partsField = z.preprocess(
+  (v) => {
+    if (typeof v !== "string" || !v.trim()) return null;
+    try {
+      return JSON.parse(v);
+    } catch {
+      return "unreadable";
+    }
+  },
+  z
+    .array(
+      z.object({
+        filamentId: z.number({ error: "Choose the filament for every part" }).int().positive(),
+        grams: z.number({ error: "Enter the grams of every part" }).positive("Every part needs more than 0 g"),
+      }),
+      { error: "Choose the filaments again" },
+    )
+    .min(1, "Choose a filament")
+    .max(32)
+    .nullable(),
+);
+
+const startFields = z.object({
   machineId: f.id("a printer"),
-  filamentId: f.id("a filament"),
+  filamentId: f.optionalId(),
   secondFilamentId: f.optionalId(),
   firstFilamentGrams: f.optionalNumber("the first filament's grams", { positive: true }),
+  parts: partsField,
 });
+
+/** One filament picked, or a filament list; the first part's filament stands for the job. */
+const withFilament = <T extends z.infer<typeof startFields>>(s: z.ZodType<T>) =>
+  s
+    .refine((v) => v.filamentId != null || !!v.parts?.length, { message: "Choose a filament", path: ["filamentId"] })
+    .transform((v) => ({ ...v, filamentId: v.filamentId ?? v.parts![0]!.filamentId }));
+
+const startSchema = withFilament(startFields.extend({ recipeId: f.id("a recipe") }));
+const startFromFileSchema = withFilament(startFields);
 
 /**
  * Start print. With a `recipeImport` field (JSON, sent after the browser uploaded a .gcode),
@@ -40,7 +72,7 @@ export async function startPrintAction(_prev: FormState, fd: FormData): Promise<
   const { recipeImport, ...values } = formValues(fd);
   try {
     if (recipeImport) {
-      const v = validate(startSchema.omit({ recipeId: true }), values);
+      const v = validate(startFromFileSchema, values);
       if (!v.ok) return v.state;
       let json: unknown;
       try {
