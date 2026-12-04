@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import { products, recipeItems, recipes } from "@/db/schema";
@@ -145,6 +145,11 @@ export async function saveImport(
     const productIds: number[] = [];
     for (const item of input.items) {
       if (item.productId != null) {
+        const [live] = await tx
+          .select({ id: products.id })
+          .from(products)
+          .where(and(eq(products.id, item.productId), isNull(products.deletedAt)));
+        if (!live) throw new ImportError("One of the products was deleted. Pick another.", "items");
         productIds.push(item.productId);
         continue;
       }
@@ -199,12 +204,16 @@ export async function saveImport(
   }
 }
 
+/** A recipe that prints a deleted product is hidden with it (Products → Delete, owner only). */
+export const printsNoDeletedProduct = sql`not exists (select 1 from recipe_items ri join products p on p.id = ri.product_id
+  where ri.recipe_id = ${recipes.id} and ri.deleted_at is null and p.deleted_at is not null)`;
+
 /** Current version of every recipe, newest first. */
 export async function listRecipes(db: Db) {
   const rows = await db
     .select()
     .from(recipes)
-    .where(and(eq(recipes.isCurrent, true), isNull(recipes.deletedAt)))
+    .where(and(eq(recipes.isCurrent, true), isNull(recipes.deletedAt), printsNoDeletedProduct))
     .orderBy(asc(recipes.name));
   const items = rows.length
     ? await itemsFor(

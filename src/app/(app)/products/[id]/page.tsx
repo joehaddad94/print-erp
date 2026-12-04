@@ -1,15 +1,26 @@
 import { notFound } from "next/navigation";
 import { PartsPanel } from "@/components/products/parts-panel";
 import { Icon } from "@/components/shell/icons";
-import { Badge, DataTable, InlineDetails, PageHeader, Panel, StatStrip, Timeline, buttonClass } from "@/components/ui";
+import {
+  Badge,
+  Callout,
+  ConfirmButton,
+  DataTable,
+  InlineDetails,
+  PageHeader,
+  Panel,
+  StatStrip,
+  Timeline,
+  buttonClass,
+} from "@/components/ui";
 import { Link } from "@/components/ui/link";
 import { db } from "@/db";
 import { formatDuration, shortDate } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { requireUser } from "@/server/auth/session";
-import { updateProductFieldAction } from "@/server/products/actions";
+import { isOwner, requireUser } from "@/server/auth/session";
+import { deleteProductAction, updateProductFieldAction } from "@/server/products/actions";
 import { productActivity, productDetail, productTable } from "@/server/products/catalogue";
-import { packagingOptions, productLabel } from "@/server/products/service";
+import { packagingOptions, productDeleteCheck, productLabel } from "@/server/products/service";
 
 const usd = (n: number) => formatMoney(n, "USD");
 const TYPE = {
@@ -19,15 +30,17 @@ const TYPE = {
 } as const;
 
 /** Product (prototype /products/1): price, cost and profit, what prints it, who it is kept for, details. */
-export default async function ProductPage({ params }: PageProps<"/products/[id]">) {
-  await requireUser();
+export default async function ProductPage({ params, searchParams }: PageProps<"/products/[id]">) {
+  const owner = isOwner(await requireUser());
   const id = Number((await params).id);
+  const error = (await searchParams).error;
   const p = Number.isInteger(id) ? await productDetail(db(), id) : null;
   if (!p) notFound();
-  const [packaging, activity, all] = await Promise.all([
+  const [packaging, activity, all, check] = await Promise.all([
     packagingOptions(db()),
     productActivity(db(), id, p.stockItemId),
     productTable(db()),
+    owner ? productDeleteCheck(db(), id) : null,
   ]);
   const t = TYPE[p.type];
   const current = p.printedBy.find((r) => r.isCurrent);
@@ -43,6 +56,62 @@ export default async function ProductPage({ params }: PageProps<"/products/[id]"
   ]
     .filter(Boolean)
     .join(" · ");
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const del = check ? (
+    <ConfirmButton
+      variant="quiet"
+      className="text-danger hover:text-danger"
+      title={check.blockers.length ? `${p.name} can't be deleted yet` : `Delete ${p.name}?`}
+      blocked={check.blockers.length > 0}
+      body={
+        check.blockers.length ? (
+          <ul className="flex list-disc flex-col gap-1.5 pl-5">
+            {check.blockers.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <p>
+              It leaves Products, Start print and the order and recipe pickers. Past prints, sales and costs keep their
+              numbers. Change history keeps a copy you can restore.
+            </p>
+            {check.onHand > 0 ? (
+              <p className="font-medium text-warning">
+                {plural(check.onHand, "piece")} in stock
+                {check.stockValueUsd != null ? ` (${usd(check.stockValueUsd)})` : ""} are hidden with it, not written
+                off. Restore brings them back.
+              </p>
+            ) : null}
+            {check.recipeCount > 0 ? (
+              <p>
+                {check.recipeCount === 1
+                  ? "The recipe that prints it is hidden too."
+                  : `${check.recipeCount} recipes that print it are hidden too.`}
+              </p>
+            ) : null}
+          </div>
+        )
+      }
+      confirmLabel="Delete product"
+      action={deleteProductAction.bind(null, id)}
+    >
+      <Icon name="close" size={15} />
+      Delete
+    </ConfirmButton>
+  ) : null;
+  const more =
+    p.type === "assembled" ? (
+      <Link href={`/assemble?product=${id}`} className={buttonClass("secondary")}>
+        <Icon name="plus" size={15} />
+        Assemble more
+      </Link>
+    ) : current ? (
+      <Link href={`/print?recipe=${current.recipeId}`} className={buttonClass("secondary")}>
+        <Icon name="plus" size={15} />
+        Print more
+      </Link>
+    ) : null;
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
@@ -51,19 +120,15 @@ export default async function ProductPage({ params }: PageProps<"/products/[id]"
         badges={<Badge tone={t.tone}>{t.label}</Badge>}
         description={sub}
         action={
-          p.type === "assembled" ? (
-            <Link href={`/assemble?product=${id}`} className={buttonClass("secondary")}>
-              <Icon name="plus" size={15} />
-              Assemble more
-            </Link>
-          ) : current ? (
-            <Link href={`/print?recipe=${current.recipeId}`} className={buttonClass("secondary")}>
-              <Icon name="plus" size={15} />
-              Print more
-            </Link>
+          del || more ? (
+            <div className="flex gap-2">
+              {del}
+              {more}
+            </div>
           ) : undefined
         }
       />
+      {typeof error === "string" ? <Callout tone="danger">{error}</Callout> : null}
       <StatStrip
         label="Price and cost"
         items={[
@@ -145,7 +210,10 @@ export default async function ProductPage({ params }: PageProps<"/products/[id]"
               ) : (
                 <p className="px-4 py-4 text-sm text-ink-muted">
                   No recipe prints this yet.{" "}
-                  <Link href="/recipes/import" className="font-medium text-action hover:underline">
+                  <Link
+                    href="/recipes/import"
+                    className="inline-flex min-h-11 items-center font-medium text-action hover:underline lg:min-h-9"
+                  >
                     Import G-code
                   </Link>
                 </p>

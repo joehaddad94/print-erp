@@ -1,7 +1,8 @@
-import { and, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import { stockItems } from "@/db/schema";
+import type { Tx } from "@/server/edits/engine";
 import { recordMovement } from "./ledger";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -18,6 +19,20 @@ export type NewStockItem = {
 };
 
 export class StockItemError extends Error {}
+
+/**
+ * A product's pieces stock item: the live one, else the one deleted with the product (Products →
+ * Delete), so an old print or assembly of a deleted product moves the same stock Restore brings back.
+ */
+export async function stockItemOf(tx: Db | Tx, productId: number): Promise<number | null> {
+  const [s] = await tx
+    .select({ id: stockItems.id })
+    .from(stockItems)
+    .where(eq(stockItems.productId, productId))
+    .orderBy(sql`${stockItems.deletedAt} desc nulls first`, desc(stockItems.id))
+    .limit(1);
+  return s?.id ?? null;
+}
 
 /**
  * New stock item (prototype /stock/new): something you already have, or will buy. An opening

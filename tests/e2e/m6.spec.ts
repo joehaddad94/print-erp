@@ -1,5 +1,5 @@
 import { expect, test } from "./test";
-import { orders, products } from "@/db/schema";
+import { orderItems, orders, products } from "@/db/schema";
 import { addPart, stockFor } from "@/server/assembly/service";
 import { recordMovement } from "@/server/stock/ledger";
 import { withDb } from "./db";
@@ -101,4 +101,52 @@ test("New stock item: an opening count with its price shows in Stock; below its 
   await page.getByLabel("Colour").fill(colour);
   await page.getByRole("button", { name: "Create stock item" }).click();
   await expect(page.getByText(`“PLA ${colour}” is already in stock.`)).toBeVisible();
+});
+
+test("P-DEL owner deletes a product with stock; Change history restores it with its stock", async ({ page }, info) => {
+  const name = `Retired ${info.project.name}${Date.now() % 100000}`;
+  const id = await withDb(async (db) => {
+    const [p] = await db.insert(products).values({ name, salePriceUsd: 5 }).returning();
+    const s = await stockFor(db, p!.id);
+    await db.transaction((tx) => recordMovement(tx, { stockItemId: s, amount: 2, reason: "print", unitCostUsd: 1.25 }));
+    return p!.id;
+  });
+  await page.goto(`/products/${id}`);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("2 pieces in stock ($2.50) are hidden with it, not written off.");
+  await checkPage(page);
+  await dialog.getByRole("button", { name: "Delete product" }).click();
+  await expect(page.getByText(/^Product deleted\./)).toBeVisible();
+  await expect(page.locator(":is(tr, li):visible").filter({ hasText: name })).toHaveCount(0);
+
+  await page.goto("/history?area=stock");
+  const changes = page.locator(':is(table, ul)[aria-label="Changes"]:visible');
+  await changes
+    .locator(":is(tr, li)")
+    .filter({ hasText: name })
+    .filter({ has: page.getByRole("button", { name: "Restore" }) })
+    .first()
+    .getByRole("button", { name: "Restore" })
+    .click();
+  await expect(page.getByText("Restored. The undo is logged below too.")).toBeVisible();
+  await page.goto("/stock");
+  await expect(page.locator(":is(tr, li):visible").filter({ hasText: name })).toContainText("2 pcs");
+});
+
+test("P-DEL a product on an open order can't be deleted: the dialog says why", async ({ page }, info) => {
+  const name = `Ordered ${info.project.name}${Date.now() % 100000}`;
+  const orderId = await withDb(async (db) => {
+    const [p] = await db.insert(products).values({ name, salePriceUsd: 5 }).returning();
+    const [o] = await db.insert(orders).values({ status: "quoted" }).returning();
+    await db.insert(orderItems).values({ orderId: o!.id, productId: p!.id, quantity: 1, unitPrice: 5 });
+    return { p: p!.id, o: o!.id };
+  });
+  await page.goto(`/products/${orderId.p}`);
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(`Quote #${orderId.o} has it.`);
+  await expect(dialog.getByRole("button", { name: "Delete product" })).toHaveCount(0);
+  await checkPage(page);
+  await dialog.getByRole("button", { name: "Close" }).click();
 });

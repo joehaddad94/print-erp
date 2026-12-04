@@ -107,7 +107,7 @@ export function DataTable<T>({
                         ) : href && c.key === first ? (
                           <Link
                             href={href}
-                            className="inline-flex min-h-6 items-center gap-1.5 font-medium text-ink hover:underline"
+                            className="inline-flex min-h-6 min-w-6 items-center gap-1.5 font-medium text-ink hover:underline"
                           >
                             {content}
                           </Link>
