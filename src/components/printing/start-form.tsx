@@ -1,7 +1,7 @@
 "use client";
 
 import { Link } from "@/components/ui/link";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { ActionForm, useFieldState } from "@/components/form/action-form";
 import { uploadGcode } from "@/components/recipes/gcode-client";
 import { ImportDetails } from "@/components/recipes/import-details";
@@ -96,9 +96,11 @@ export function StartForm({
   const [filamentId, setFilamentId] = useState<string | undefined>(undefined);
   /** Filament per part as edited here, for the recipe or file it was edited for (Dec 4). */
   const [edited, setEdited] = useState<{ key: string; rows: PartRow[] } | null>(null);
-  const imp = useGcodeImport({ tolerance: fileOpts.tolerance, onParsed: (p) => suggestGroup(groups, p) });
-  /** The file already uploaded by a Start that was then refused, so a retry doesn't upload it again. */
-  const uploaded = useRef<{ file: File; url: string } | null>(null);
+  const imp = useGcodeImport({
+    tolerance: fileOpts.tolerance,
+    onParsed: (p) => suggestGroup(groups, p),
+    upload: (f) => uploadGcode(f, fileOpts.mode, fileOpts.access, fileOpts.flavor),
+  });
 
   // Joe, Nov 26: the identical file already saved → Start uses that recipe.
   const dupRecipe = imp.duplicate ? options.recipes.find((r) => r.id === imp.duplicate!.id) : undefined;
@@ -194,14 +196,10 @@ export function StartForm({
         if (!imp.ready)
           return { error: "Finish the recipe details and the items on the plate first.", values, version: now() };
         try {
-          const file = imp.file!;
-          if (uploaded.current?.file !== file)
-            uploaded.current = {
-              file,
-              url: await uploadGcode(file, fileOpts.mode, fileOpts.access, fileOpts.flavor),
-            };
+          // Usually already uploaded while the form was filled in (a refused Start reuses it too).
+          const url = await imp.fileUrl();
           // The filaments chosen per part are kept on the new recipe for next time.
-          fd.set("recipeImport", JSON.stringify({ ...imp.payload(uploaded.current.url), filamentSplit: fileSplit }));
+          fd.set("recipeImport", JSON.stringify({ ...imp.payload(url), filamentSplit: fileSplit }));
         } catch {
           return {
             error: "The upload failed. Nothing was saved. Check your connection and try again.",

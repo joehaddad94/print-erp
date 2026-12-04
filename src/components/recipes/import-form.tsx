@@ -36,7 +36,11 @@ export function ImportForm({
   const router = useRouter();
   const fileId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
-  const imp = useGcodeImport({ tolerance, initialGroup: group });
+  const imp = useGcodeImport({
+    tolerance,
+    initialGroup: group,
+    upload: (f) => uploadGcode(f, mode, access, flavor),
+  });
   const [busy, setBusy] = useState<null | "uploading" | "saving">(null);
 
   useEffect(() => {
@@ -56,7 +60,7 @@ export function ImportForm({
     imp.setFieldErrors({});
     try {
       setBusy("uploading");
-      const fileUrl = await uploadGcode(imp.file, mode, access, flavor);
+      const fileUrl = await imp.fileUrl();
       setBusy("saving");
       const res = await importRecipeAction(imp.payload(fileUrl));
       if (res.saved) {

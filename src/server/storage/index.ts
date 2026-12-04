@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
+import { gunzip as gunzipCb } from "node:zlib";
 import { get, put } from "@vercel/blob";
 
 /**
@@ -33,6 +35,18 @@ export function blobAccess(): "private" | "public" {
 }
 
 const LOCAL_PREFIX = "local:";
+const gunzip = promisify(gunzipCb);
+/** Same cap as uploads (api/uploads/blob): a zip bomb can't fill the function's memory. */
+const MAX_FILE_BYTES = 200 * 1024 * 1024;
+
+/**
+ * G-code is gzipped in the browser before upload (Dec 4). G-code is text and never starts with
+ * the gzip magic bytes, so older (plain) files pass through unchanged.
+ */
+export async function unzipIfGzipped(bytes: Uint8Array): Promise<Uint8Array> {
+  if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  return new Uint8Array(await gunzip(bytes, { maxOutputLength: MAX_FILE_BYTES }));
+}
 
 function localDir() {
   // Dev/test only; the ignore hint stops the build from tracing the whole project into the bundle.
@@ -74,11 +88,11 @@ export async function putFile(pathname: string, bytes: Uint8Array, contentType: 
   return res.url;
 }
 
-/** Reads a stored file back in full. Returns null if it does not exist. */
+/** Reads a stored file back in full (unzipped). Returns null if it does not exist. */
 export async function readStoredFile(url: string): Promise<Uint8Array | null> {
   if (url.startsWith(LOCAL_PREFIX)) {
     try {
-      return new Uint8Array(await readFile(localPath(url)));
+      return await unzipIfGzipped(new Uint8Array(await readFile(localPath(url))));
     } catch {
       return null;
     }
@@ -86,7 +100,7 @@ export async function readStoredFile(url: string): Promise<Uint8Array | null> {
   if (storageMode() !== "blob") return null;
   const res = await get(url, { access: blobAccess() });
   if (!res || res.statusCode !== 200) return null;
-  return new Uint8Array(await new Response(res.stream).arrayBuffer());
+  return unzipIfGzipped(new Uint8Array(await new Response(res.stream).arrayBuffer()));
 }
 
 /** True when the URL points at a file this app stored (local or our Blob store). */
