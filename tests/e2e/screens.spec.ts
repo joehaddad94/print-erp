@@ -1,3 +1,4 @@
+import { and, isNotNull, isNull } from "drizzle-orm";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "./test";
 import { customers, expenses, orders, suppliers } from "@/db/schema";
@@ -46,6 +47,8 @@ const DETAIL = [
   "product",
   "machine",
   "expense",
+  "purchase",
+  "purchaseAdd",
   "supplier",
   "customer",
   "order",
@@ -60,6 +63,8 @@ const detailPath = (k: keyof Ids, id: number) =>
     product: `/products/${id}`,
     machine: `/machines/${id}`,
     expense: `/expenses/${id}`,
+    purchase: `/purchases/${id}`,
+    purchaseAdd: `/purchases/${id}/add`,
     supplier: `/suppliers/${id}`,
     customer: `/customers/${id}`,
     order: `/orders/${id}`,
@@ -108,11 +113,18 @@ test.beforeAll(async ({}, info) => {
       .returning();
     const [ord] = await db.insert(orders).values({ customerId: cust!.id, notes: tag }).returning();
     const [exp] = await db.select({ id: expenses.id }).from(expenses).limit(1);
+    const [inv] = await db
+      .select({ id: expenses.purchaseId })
+      .from(expenses)
+      .where(and(isNotNull(expenses.purchaseId), isNull(expenses.deletedAt)))
+      .limit(1);
     return {
       recipe: a.recipeId,
       product: job.items[0]!.line.productId,
       machine: a.printerId,
       expense: exp!.id,
+      purchase: inv!.id!,
+      purchaseAdd: inv!.id!,
       supplier: sup!.id,
       customer: cust!.id,
       order: ord!.id,

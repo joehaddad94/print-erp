@@ -156,12 +156,12 @@ test("R9 How costs work walks a real print through all seven steps", async ({ pa
   await login(page);
   await page.goto("/purchases/new");
   await newStockItem(page, "Filament");
-  await page.getByLabel("Total paid").fill("18");
+  await page.getByLabel("Line total").fill("18");
   await page.getByLabel("Material", { exact: true }).fill("PLA");
   await page.getByLabel("Colour", { exact: true }).fill(`Costs ${t}`);
   await page.getByLabel("Quantity").fill("1000");
   await page.getByRole("button", { name: "Save purchase" }).click();
-  await expect(page).toHaveURL(/\/purchases$/);
+  await expect(page).toHaveURL(/\/purchases\/\d+$/);
   await page.goto("/recipes/import");
   const gcode = syntheticGcode({
     objects: [{ name: `costs-${t}.stl`, ids: ["1", "2"] }],

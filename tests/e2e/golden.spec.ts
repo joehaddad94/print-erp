@@ -89,20 +89,20 @@ test("G-02 full business day through the UI, real G-code", async ({ page }, info
   // 4. Filament (1 kg, $17.50) and 10 boxes ($5) from the supplier.
   await page.goto("/purchases/new");
   await newStockItem(page, "Filament");
-  await page.getByLabel("Total paid").fill("17.50");
+  await page.getByLabel("Line total").fill("17.50");
   await page.getByLabel("Material", { exact: true }).fill("PLA");
   await page.getByLabel("Colour", { exact: true }).fill(colour);
   await page.getByLabel("Quantity").fill("1000");
   await pickSupplier(page, supplier);
   await page.getByRole("button", { name: "Save purchase" }).click();
-  await expect(page).toHaveURL(/\/purchases$/);
+  await expect(page).toHaveURL(/\/purchases\/\d+$/);
   await page.goto("/purchases/new");
   await newStockItem(page, "Packaging");
-  await page.getByLabel("Total paid").fill("5");
+  await page.getByLabel("Line total").fill("5");
   await page.getByLabel("New item name").fill(box);
   await page.getByLabel("Quantity").fill("10");
   await page.getByRole("button", { name: "Save purchase" }).click();
-  await expect(page).toHaveURL(/\/purchases$/);
+  await expect(page).toHaveURL(/\/purchases\/\d+$/);
   await page.goto("/suppliers");
   await page.locator(":is(tr, li):visible").filter({ hasText: supplier }).getByRole("link").first().click();
   await expect(page.getByText("Spent in total").locator("..")).toContainText("$217.50");
