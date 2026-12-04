@@ -1,8 +1,9 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
-import { products, recipeItems, recipes } from "@/db/schema";
-import { GcodeFormatError, gramsMatch, parseGcodeFile, type ParsedGcode } from "@/lib/gcode";
+import { products, recipeItems, recipes, stockItems } from "@/db/schema";
+import { recipeSplit, scaleSplit, type FilamentSplitLine } from "@/lib/filament-split";
+import { GcodeFormatError, gramsMatch, parseGcodeFile, type ColourPart, type ParsedGcode } from "@/lib/gcode";
 import { updateLogged, type Tx } from "@/server/edits/engine";
 import { currentSettings } from "@/server/settings/service";
 import { isOwnStorageUrl, putFile, readStoredFile, sha256Hex } from "@/server/storage";
@@ -188,6 +189,10 @@ export async function saveImport(
         thumbnailBlobUrl,
         rawHeader: parsed.rawHeader,
         estimatedValues,
+        colourChanges: parsed.colourChanges,
+        filamentSplit: input.filamentSplit?.some((l) => l.filamentId != null)
+          ? scaleSplit(input.filamentSplit, parsed.totalGrams!)
+          : null,
       })
       .returning({ id: recipes.id, version: recipes.version });
 
@@ -244,11 +249,12 @@ export async function itemsFor(db: Db, recipeIds: number[]) {
 }
 
 export async function getRecipe(db: Db, id: number) {
-  const [r] = await db
+  const [found] = await db
     .select()
     .from(recipes)
     .where(and(eq(recipes.id, id), isNull(recipes.deletedAt)));
-  if (!r) return null;
+  if (!found) return null;
+  const r = { ...found, colourChanges: await ensureColourChanges(db, found) };
   const [items, versions] = await Promise.all([
     itemsFor(db, [id]),
     db
@@ -267,17 +273,113 @@ export async function getRecipe(db: Db, id: number) {
   return { ...r, items, versions };
 }
 
-/** D15: overrides change the current version in place, are logged, and apply to future jobs only. */
+/**
+ * Colour changes of a recipe saved before Dec 4: read once from its stored file and kept.
+ * A file that can't be read counts as one filament ([]), so it is never fetched again.
+ */
+export async function ensureColourChanges(
+  db: Db,
+  r: { id: number; colourChanges: ColourPart[] | null; fileBlobUrl: string; totalGrams: number | null },
+): Promise<ColourPart[]> {
+  if (r.colourChanges) return r.colourChanges;
+  let found: ColourPart[] = [];
+  try {
+    const bytes = await readStoredFile(r.fileBlobUrl);
+    if (bytes) {
+      const parsed = await parseGcodeFile(new Blob([bytes as Uint8Array<ArrayBuffer>]));
+      found = parsed.colourChanges;
+      // The saved total wins (it may be typed at import): parts keep their share of it.
+      if (found.length && r.totalGrams != null) {
+        const scaled = scaleSplit(
+          found.map((c) => ({ grams: c.grams, filamentId: null })),
+          r.totalGrams,
+        );
+        found = found.map((c, i) => ({ ...c, grams: scaled[i]!.grams }));
+      }
+    }
+  } catch {
+    found = [];
+  }
+  await db.update(recipes).set({ colourChanges: found }).where(eq(recipes.id, r.id));
+  return found;
+}
+
+async function currentRecipe(tx: Tx, id: number) {
+  const [r] = await tx
+    .select()
+    .from(recipes)
+    .where(and(eq(recipes.id, id), isNull(recipes.deletedAt)));
+  if (!r) throw new ImportError("Recipe not found.");
+  if (!r.isCurrent) throw new ImportError("Only the current version can be changed. Older versions are history.");
+  return r;
+}
+
+/**
+ * D15: overrides change the current version in place, are logged, and apply to future jobs only.
+ * New actual grams move every filament part in proportion (Dec 4).
+ */
 export async function updateOverrides(db: Db, id: number, o: OverridesInput, userId?: number) {
   return db.transaction(async (tx) => {
-    const [r] = await tx
-      .select({ isCurrent: recipes.isCurrent })
-      .from(recipes)
-      .where(and(eq(recipes.id, id), isNull(recipes.deletedAt)));
-    if (!r) throw new ImportError("Recipe not found.");
-    if (!r.isCurrent) throw new ImportError("Only the current version can be changed. Older versions are history.");
-    return updateLogged(tx, recipes, id, o, { userId });
+    const r = await currentRecipe(tx, id);
+    const plate = o.gramsOverride ?? r.totalGrams;
+    const filamentSplit =
+      r.filamentSplit?.length && plate != null ? scaleSplit(r.filamentSplit, plate) : r.filamentSplit;
+    return updateLogged(tx, recipes, id, { ...o, filamentSplit }, { userId });
   });
+}
+
+/**
+ * Joe's filament per part (Dec 4), edited on the recipe: logged like any edit (D13). The parts'
+ * grams become the plate's grams: a total that differs from the file's is saved as actual grams.
+ */
+export async function saveFilamentSplit(
+  db: Db | Tx,
+  id: number,
+  lines: FilamentSplitLine[],
+  opts: { userId?: number; reason?: string } = {},
+) {
+  const run = async (tx: Tx) => {
+    const r = await currentRecipe(tx, id);
+    await checkFilaments(
+      tx,
+      lines.map((l) => l.filamentId),
+    );
+    const sum = Math.round(lines.reduce((s, l) => s + l.grams, 0) * 100) / 100;
+    const gramsOverride = r.totalGrams != null && Math.abs(sum - r.totalGrams) < 0.05 ? null : sum;
+    return updateLogged(
+      tx,
+      recipes,
+      id,
+      {
+        filamentSplit: lines.map((l) => ({ grams: l.grams, filamentId: l.filamentId, fromZ: l.fromZ ?? null })),
+        gramsOverride,
+      },
+      { userId: opts.userId, reason: opts.reason ?? null },
+    );
+  };
+  // Inside a caller's transaction this is a savepoint.
+  return (db as Db).transaction(run);
+}
+
+/** Every chosen filament must be a live filament stock item. */
+export async function checkFilaments(tx: Db | Tx, ids: (number | null)[]) {
+  const wanted = [...new Set(ids.filter((v): v is number => v != null))];
+  if (!wanted.length) return;
+  const found = await tx
+    .select({ id: stockItems.id })
+    .from(stockItems)
+    .where(and(inArray(stockItems.id, wanted), eq(stockItems.type, "filament"), isNull(stockItems.deletedAt)));
+  if (found.length !== wanted.length) throw new ImportError("One of the filaments was deleted. Choose another.");
+}
+
+/** A recipe's filament per part, scaled to its plate grams (see recipeSplit). */
+export function splitOf(r: {
+  colourChanges: ColourPart[] | null;
+  filamentSplit: FilamentSplitLine[] | null;
+  gramsOverride: number | null;
+  totalGrams: number | null;
+}) {
+  return recipeSplit({ ...r, plateGrams: r.gramsOverride ?? r.totalGrams });
 }
 
 /** Grams one plate uses: the override if set, else the file's total (D15, D23). */

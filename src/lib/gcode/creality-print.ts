@@ -71,6 +71,7 @@ function parseOrcaFamily(this: GcodeParser, { head, tail, objectLines }: GcodeCh
     thumbnails: thumbnails(head),
     rawHeader: raw,
     estimated: {},
+    colourChanges: [],
   };
 }
 

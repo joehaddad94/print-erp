@@ -3,13 +3,14 @@
 import { Link } from "@/components/ui/link";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { ActionForm, useFieldState } from "@/components/form/action-form";
-import { NumberField, SelectField } from "@/components/form/fields";
 import { uploadGcode } from "@/components/recipes/gcode-client";
 import { ImportDetails } from "@/components/recipes/import-details";
 import { num, useGcodeImport, type ProductOption, type RecipeGroup } from "@/components/recipes/use-gcode-import";
-import { Callout, Card, CostLine, CostTotal, FileDrop, Panel, Segmented } from "@/components/ui";
+import { Button, Callout, Card, CostLine, CostTotal, FileDrop, Panel, Segmented } from "@/components/ui";
 import { Icon } from "@/components/shell/icons";
 import { PrinterChoice } from "./printer-choice";
+import { FilamentParts, linesOf, rowsOf, type PartRow } from "./filament-parts";
+import { recipeSplit } from "@/lib/filament-split";
 import { SearchPicker } from "@/components/ui/search-picker";
 import { jobCost, unitCost, type MissingInput } from "@/lib/cost";
 import { formatDuration } from "@/lib/format";
@@ -23,7 +24,7 @@ import type { BlobUploadFlavor, StorageMode } from "@/server/storage";
 type Options = Awaited<ReturnType<typeof startOptions>>;
 type RecipeView = Pick<
   Options["recipes"][number],
-  "plateGrams" | "estimatedSeconds" | "material" | "printerModel" | "nozzleMm" | "allowancePct"
+  "plateGrams" | "estimatedSeconds" | "material" | "printerModel" | "nozzleMm" | "allowancePct" | "split"
 > & { items: { name: string; qty: number }[] };
 
 /** What Start needs to read a file and upload it (same as Import). */
@@ -37,6 +38,8 @@ export type FileOptions = {
   tolerance: { grams: number; pct: number };
 };
 const usd = (n: number) => formatMoney(n, "USD");
+/** Stamp for a refused Start (only ever called from the submit handler, never while rendering). */
+const now = () => Date.now();
 
 /** D16: warn when the file was sliced for another printer or nozzle. */
 function mismatch(r: RecipeView, p: Options["printers"][number]): string[] {
@@ -91,7 +94,8 @@ export function StartForm({
   const [printerId, setPrinterId] = useState(free.length === 1 ? String(free[0]!.id) : "");
   /** undefined = picked for you from the recipe's material; "" = cleared by you. */
   const [filamentId, setFilamentId] = useState<string | undefined>(undefined);
-  const [secondId, setSecondId] = useState("");
+  /** Filament per part as edited here, for the recipe or file it was edited for (Dec 4). */
+  const [edited, setEdited] = useState<{ key: string; rows: PartRow[] } | null>(null);
   const imp = useGcodeImport({ tolerance: fileOpts.tolerance, onParsed: (p) => suggestGroup(groups, p) });
   /** The file already uploaded by a Start that was then refused, so a retry doesn't upload it again. */
   const uploaded = useRef<{ file: File; url: string } | null>(null);
@@ -114,6 +118,11 @@ export function StartForm({
         printerModel: imp.parsed!.printerModel,
         nozzleMm: imp.parsed!.nozzleMm,
         allowancePct: null,
+        split: recipeSplit({
+          colourChanges: imp.parsed!.colourChanges,
+          filamentSplit: null,
+          plateGrams: imp.plateGrams > 0 ? imp.plateGrams : null,
+        }),
         items: imp.rows.map((r) => ({
           name:
             (r.productId ? fileOpts.products.find((p) => String(p.id) === r.productId)?.label : r.newName) || r.label,
@@ -142,10 +151,29 @@ export function StartForm({
         .map((f) => String(f.id))
     : [];
 
+  // Filament per part: the recipe's (or file's) split, unless edited here for this print.
+  const partsKey = source === "file" ? `file:${imp.file?.name ?? ""}:${imp.file?.size ?? 0}` : `recipe:${recipeId}`;
+  const ownRows = edited?.key === partsKey ? edited.rows : null;
+  const rows: PartRow[] = ownRows ?? (recipe && recipe.split.length > 1 ? rowsOf(recipe.split) : []);
+  const showParts = rows.length > 0;
+  /** Grams or parts changed here: they apply to this print only (picking filaments is kept). */
+  const gramsChanged =
+    !!ownRows &&
+    (!recipe ||
+      ownRows.length !== recipe.split.length ||
+      ownRows.some((r, i) => Math.abs(Number(r.grams) - recipe.split[i]!.grams) > 0.01));
+  const setRows = (r: PartRow[]) => setEdited({ key: partsKey, rows: r });
+  const partLines = linesOf(rows);
+  const partsGrams = partLines.reduce((s, l) => s + (l.grams > 0 ? l.grams : 0), 0);
+  const fileSplit = showParts ? partLines.map((l) => ({ ...l, grams: l.grams > 0 ? l.grams : 0.01 })) : null;
+  const costOf = (id: number | null) => options.filaments.find((f) => f.id === id)?.costPerGramUsd ?? null;
+
   const estimate =
-    recipe && printer && filament && recipe.estimatedSeconds && recipe.plateGrams > 0
+    recipe && printer && (showParts ? partsGrams > 0 : filament) && recipe.estimatedSeconds && recipe.plateGrams > 0
       ? jobCost({
-          filaments: [{ grams: recipe.plateGrams, costPerGramUsd: filament.costPerGramUsd }],
+          filaments: showParts
+            ? partLines.map((l) => ({ grams: l.grams > 0 ? l.grams : 0, costPerGramUsd: costOf(l.filamentId) }))
+            : [{ grams: recipe.plateGrams, costPerGramUsd: filament!.costPerGramUsd }],
           hours: recipe.estimatedSeconds / 3600,
           powerKw: printer.powerKw,
           kwhPriceUsd: options.kwhPriceUsd,
@@ -161,10 +189,10 @@ export function StartForm({
         string,
         string
       >;
-      if (!imp.parsed) return { error: "Choose a .gcode file.", values, version: Date.now() };
+      if (!imp.parsed) return { error: "Choose a .gcode file.", values, version: now() };
       if (!imp.duplicate) {
         if (!imp.ready)
-          return { error: "Finish the recipe details and the items on the plate first.", values, version: Date.now() };
+          return { error: "Finish the recipe details and the items on the plate first.", values, version: now() };
         try {
           const file = imp.file!;
           if (uploaded.current?.file !== file)
@@ -172,19 +200,20 @@ export function StartForm({
               file,
               url: await uploadGcode(file, fileOpts.mode, fileOpts.access, fileOpts.flavor),
             };
-          fd.set("recipeImport", JSON.stringify(imp.payload(uploaded.current.url)));
+          // The filaments chosen per part are kept on the new recipe for next time.
+          fd.set("recipeImport", JSON.stringify({ ...imp.payload(uploaded.current.url), filamentSplit: fileSplit }));
         } catch {
           return {
             error: "The upload failed. Nothing was saved. Check your connection and try again.",
             values,
-            version: Date.now(),
+            version: now(),
           };
         }
       } else if (!dupRecipe)
         return {
           error: `This file is ${imp.duplicate.name} v${imp.duplicate.version}, an older version. Choose the current version under Saved recipe.`,
           values,
-          version: Date.now(),
+          version: now(),
         };
     }
     return startPrintAction(prev, fd);
@@ -210,10 +239,17 @@ export function StartForm({
           <p className="text-sm text-ink-muted">Choose what to print.</p>
         ) : estimate?.complete ? (
           <dl className="flex flex-col">
-            <CostLine
-              label={`Filament · ${Number(recipe.plateGrams.toFixed(1))} g × ${usd(filament!.costPerGramUsd!)}`}
-              value={usd(estimate.filament)}
-            />
+            {showParts ? (
+              <CostLine
+                label={`Filament · ${Number(partsGrams.toFixed(1))} g in ${rows.length} part${rows.length === 1 ? "" : "s"}`}
+                value={usd(estimate.filament)}
+              />
+            ) : (
+              <CostLine
+                label={`Filament · ${Number(recipe.plateGrams.toFixed(1))} g × ${usd(filament!.costPerGramUsd!)}`}
+                value={usd(estimate.filament)}
+              />
+            )}
             <CostLine
               label={`Electricity · ${Number(hours.toFixed(2))} h × ${printer!.powerKw} kW × ${usd(options.kwhPriceUsd!)}`}
               value={usd(estimate.electricity)}
@@ -394,70 +430,91 @@ export function StartForm({
               </WithError>
             </div>
 
-            <WithError name="filamentId">
-              {(filamentError) => (
-                <SearchPicker
-                  name="filamentId"
-                  label="Filament"
-                  placeholder="Search material or colour"
-                  value={autoFilament}
-                  onChange={(id) => setFilamentId(id ?? "")}
-                  recentIds={matching}
-                  recentLabel={recipe?.material ? `Matches the file · ${recipe.material}` : undefined}
-                  error={autoFilament ? undefined : filamentError}
-                  hint={
-                    fromFile && !autoFilament && recipe?.material
-                      ? `More than one filament (or none) in stock is ${recipe.material}. Choose the one on the printer.`
-                      : "Filament that matches the file is listed first."
-                  }
-                  items={options.filaments.map((f) => ({
-                    id: String(f.id),
-                    label: f.name,
-                    sub: [
-                      f.onHand > 0 ? `${Math.round(f.onHand).toLocaleString("en-US")} g left` : "Out of stock",
-                      f.costPerGramUsd != null ? `${usd(f.costPerGramUsd * 1000)}/kg` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · "),
-                    keywords: f.material ?? undefined,
-                    badge: f.onHand > 0 && f.low ? "Low" : undefined,
-                    disabled: f.onHand <= 0,
-                  }))}
-                  empty="No filament matches. Buy it under Add purchase."
-                />
-              )}
-            </WithError>
-            {recipe ? (
-              <p className="-mt-2 text-sm text-ink-muted">
-                {Number(recipe.plateGrams.toFixed(1))} g from the file. Weigh or correct it at Finish.
-              </p>
-            ) : null}
-
-            <details className="group" open={!!secondId}>
-              <summary className="flex min-h-control cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-action">
-                <Icon name="chevron" size={14} className="transition-transform group-open:rotate-90" />
-                Add a second filament (colour change)
-              </summary>
-              <div className="flex flex-col gap-3 pt-2">
-                <SelectField
-                  name="secondFilamentId"
-                  label="Second filament"
-                  placeholder="None"
-                  options={options.filaments
-                    .filter((f) => String(f.id) !== autoFilament)
-                    .map((f) => ({ value: String(f.id), label: f.name }))}
-                  onValueChange={setSecondId}
-                />
-                {secondId ? (
-                  <NumberField
-                    name="firstFilamentGrams"
-                    label="Grams of the first filament"
-                    suffix="g"
-                    hint={recipe ? `The second gets the rest of ${Number(recipe.plateGrams.toFixed(2))} g.` : undefined}
-                  />
+            {showParts ? (
+              <WithError name="parts">
+                {(partsError) => (
+                  <>
+                    <input
+                      type="hidden"
+                      name="parts"
+                      value={JSON.stringify(partLines.map((l) => ({ filamentId: l.filamentId, grams: l.grams })))}
+                    />
+                    <FilamentParts
+                      rows={rows}
+                      onChange={setRows}
+                      filaments={options.filaments}
+                      error={partsError}
+                      note={
+                        gramsChanged
+                          ? "Grams changed for this print only. Change the recipe to keep it for next time."
+                          : recipe && recipe.split.length > 1
+                            ? `The file changes colour ${recipe.split.length - 1} time${recipe.split.length === 2 ? "" : "s"}. Grams per part are from the file.`
+                            : undefined
+                      }
+                    />
+                  </>
+                )}
+              </WithError>
+            ) : (
+              <>
+                <WithError name="filamentId">
+                  {(filamentError) => (
+                    <SearchPicker
+                      name="filamentId"
+                      label="Filament"
+                      placeholder="Search material or colour"
+                      value={autoFilament}
+                      onChange={(id) => setFilamentId(id ?? "")}
+                      recentIds={matching}
+                      recentLabel={recipe?.material ? `Matches the file · ${recipe.material}` : undefined}
+                      error={autoFilament ? undefined : filamentError}
+                      hint={
+                        fromFile && !autoFilament && recipe?.material
+                          ? `More than one filament (or none) in stock is ${recipe.material}. Choose the one on the printer.`
+                          : "Filament that matches the file is listed first."
+                      }
+                      items={options.filaments.map((f) => ({
+                        id: String(f.id),
+                        label: f.name,
+                        sub: [
+                          f.onHand > 0 ? `${Math.round(f.onHand).toLocaleString("en-US")} g left` : "Out of stock",
+                          f.costPerGramUsd != null ? `${usd(f.costPerGramUsd * 1000)}/kg` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · "),
+                        keywords: f.material ?? undefined,
+                        badge: f.onHand > 0 && f.low ? "Low" : undefined,
+                        disabled: f.onHand <= 0,
+                      }))}
+                      empty="No filament matches. Buy it under Add purchase."
+                    />
+                  )}
+                </WithError>
+                {recipe ? (
+                  <p className="-mt-2 text-sm text-ink-muted">
+                    {Number(recipe.plateGrams.toFixed(1))} g from the file. Weigh or correct it at Finish.
+                  </p>
                 ) : null}
-              </div>
-            </details>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="-mt-2 -ml-2 self-start"
+                  onClick={() =>
+                    setRows([
+                      {
+                        grams: recipe ? String(Number(recipe.plateGrams.toFixed(2))) : "",
+                        filamentId: autoFilament,
+                        fromZ: null,
+                      },
+                      { grams: "", filamentId: "", fromZ: null },
+                    ])
+                  }
+                >
+                  <Icon name="plus" size={15} />
+                  Add a colour
+                </Button>
+              </>
+            )}
 
             {recipe && printer
               ? mismatch(recipe, printer).map((m) => (

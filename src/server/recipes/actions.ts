@@ -5,8 +5,8 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { requireUser } from "@/server/auth/session";
 import { failure, formValues, validate, type FormState } from "@/server/form";
-import { importProblems, importSchema, overridesSchema } from "./schema";
-import { findBySha, ImportError, importRecipe, updateOverrides } from "./service";
+import { importProblems, importSchema, overridesSchema, splitSchema } from "./schema";
+import { findBySha, ImportError, importRecipe, saveFilamentSplit, updateOverrides } from "./service";
 
 export type ImportState = {
   error?: string;
@@ -50,5 +50,32 @@ export async function saveOverridesAction(id: number, _prev: FormState, fd: Form
     return failure(values, e instanceof ImportError ? e.message : "Couldn't save. Nothing was changed.");
   }
   revalidatePath(`/recipes/${id}`);
+  redirect(`/recipes/${id}`);
+}
+
+/** Filament per part on the recipe (Dec 4): a JSON list from the editor; logged like any edit. */
+export async function saveFilamentSplitAction(id: number, _prev: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const values = formValues(fd);
+  let json: unknown;
+  try {
+    json = JSON.parse(values.split ?? "");
+  } catch {
+    return failure(values, "Couldn't read the filaments. Try again.");
+  }
+  const v = splitSchema.safeParse(json);
+  if (!v.success) {
+    const issue = v.error.issues[0];
+    const message =
+      issue?.path.at(-1) === "grams" ? "Every part needs more than 0 g." : (issue?.message ?? "Check the filaments.");
+    return { fieldErrors: { split: message }, values, version: Date.now() };
+  }
+  try {
+    await saveFilamentSplit(db(), id, v.data, { userId: user.id });
+  } catch (e) {
+    return failure(values, e instanceof ImportError ? e.message : "Couldn't save. Nothing was changed.");
+  }
+  revalidatePath(`/recipes/${id}`);
+  revalidatePath("/print");
   redirect(`/recipes/${id}`);
 }

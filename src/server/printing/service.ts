@@ -25,7 +25,15 @@ import { appDefaults, currentSettings } from "@/server/settings/service";
 import { currentAverage, onHand, recordMovement, replayAverages } from "@/server/stock/ledger";
 import { stockItemOf } from "@/server/stock/items";
 import type { ImportInput } from "@/server/recipes/schema";
-import { prepareImport, printsNoDeletedProduct, saveImport } from "@/server/recipes/service";
+import {
+  ensureColourChanges,
+  prepareImport,
+  printsNoDeletedProduct,
+  saveFilamentSplit,
+  saveImport,
+  splitOf,
+} from "@/server/recipes/service";
+import { gramsByFilament } from "@/lib/filament-split";
 import { computeFinish, type FinishResult, type JobForFinish } from "./compute";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -175,7 +183,7 @@ export type JobRow = Awaited<ReturnType<typeof listJobs>>[number];
 
 /** Everything the Start screen needs, in one call. */
 export async function startOptions(db: Db) {
-  const [recipeRows, machineRows, filamentRows, running, live] = await Promise.all([
+  const [recipeRows, machineRows, filaments, running, live] = await Promise.all([
     db
       .select()
       .from(recipes)
@@ -186,20 +194,10 @@ export async function startOptions(db: Db) {
       .from(machines)
       .where(and(eq(machines.type, "printer"), eq(machines.status, "active"), isNull(machines.deletedAt)))
       .orderBy(asc(machines.name)),
-    db
-      .select({
-        id: stockItems.id,
-        name: stockItems.name,
-        material: stockItems.material,
-        reorderLevel: stockItems.reorderLevel,
-      })
-      .from(stockItems)
-      .where(and(eq(stockItems.type, "filament"), isNull(stockItems.deletedAt)))
-      .orderBy(asc(stockItems.name)),
+    filamentChoices(db),
     runningJobs(db),
     liveInputs(db),
   ]);
-  const { lowFilamentG } = await appDefaults(db);
   const items = recipeRows.length
     ? await db
         .select({
@@ -223,6 +221,8 @@ export async function startOptions(db: Db) {
         )
     : [];
   const busy = new Map(running.map((j) => [j.machineId, j]));
+  // Recipes saved before Dec 4: their colour changes are read from the file once.
+  for (const r of recipeRows) if (!r.colourChanges) r.colourChanges = await ensureColourChanges(db, r);
   return {
     ...live,
     recipes: recipeRows.map((r) => ({
@@ -236,6 +236,8 @@ export async function startOptions(db: Db) {
       printerModel: r.printerModel,
       nozzleMm: r.nozzleMm,
       allowancePct: r.wasteAllowancePctOverride,
+      /** Filament per part, in print order (Dec 4): one line unless the file changes colour. */
+      split: splitOf(r),
       items: items
         .filter((i) => i.recipeId === r.id)
         .map((i) => ({
@@ -262,18 +264,36 @@ export async function startOptions(db: Db) {
     }),
     /** R3: recipes printed lately (current version of each), most recent first, for the picker. */
     recentRecipeIds: await recentRecipes(db, recipeRows),
-    filaments: await Promise.all(
-      filamentRows.map(async ({ reorderLevel, ...f }) => {
-        const grams = await onHand(db, f.id);
-        return {
-          ...f,
-          costPerGramUsd: await currentAverage(db, f.id),
-          onHand: grams,
-          low: isLow({ type: "filament", onHand: grams, reorderLevel }, lowFilamentG),
-        };
-      }),
-    ),
+    filaments,
   };
+}
+
+/** Every filament with what is left, today's average cost per gram and the Low flag (Start, recipe). */
+export async function filamentChoices(db: Db) {
+  const [rows, { lowFilamentG }] = await Promise.all([
+    db
+      .select({
+        id: stockItems.id,
+        name: stockItems.name,
+        material: stockItems.material,
+        reorderLevel: stockItems.reorderLevel,
+      })
+      .from(stockItems)
+      .where(and(eq(stockItems.type, "filament"), isNull(stockItems.deletedAt)))
+      .orderBy(asc(stockItems.name)),
+    appDefaults(db),
+  ]);
+  return Promise.all(
+    rows.map(async ({ reorderLevel, ...f }) => {
+      const grams = await onHand(db, f.id);
+      return {
+        ...f,
+        costPerGramUsd: await currentAverage(db, f.id),
+        onHand: grams,
+        low: isLow({ type: "filament", onHand: grams, reorderLevel }, lowFilamentG),
+      };
+    }),
+  );
 }
 
 async function recentRecipes(db: Db, current: { id: number; recipeGroup: string }[]) {
@@ -300,6 +320,11 @@ export type StartInput = {
   secondFilamentId: number | null;
   /** With two filaments (a manual colour change): grams of the first; the second gets the rest (D10). */
   firstFilamentGrams: number | null;
+  /**
+   * Filament per part, in print order (Dec 4). When set it replaces the fields above: each
+   * filament's grams are added up into one job line.
+   */
+  parts?: { filamentId: number; grams: number }[] | null;
 };
 
 /** D33/D34: Start inserts the job with no finished_at and snapshots today's inputs (rule 4). */
@@ -349,8 +374,24 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
     const plateGrams = r.gramsOverride ?? r.totalGrams;
     if (plateGrams == null) throw new PrintError("That recipe has no grams. Set actual grams on the recipe.");
 
-    const split: { filamentId: number; grams: number }[] = [{ filamentId: input.filamentId, grams: plateGrams }];
-    if (input.secondFilamentId != null) {
+    let split: { filamentId: number; grams: number }[] = [{ filamentId: input.filamentId, grams: plateGrams }];
+    let gramsEdited = false;
+    if (input.parts?.length) {
+      if (input.parts.some((p) => !(p.grams > 0))) throw new PrintError("Every filament needs its grams.");
+      split = gramsByFilament(input.parts);
+      const planned = splitOf(r);
+      gramsEdited =
+        input.parts.length !== planned.length ||
+        input.parts.some((p, i) => Math.abs(p.grams - planned[i]!.grams) > 0.01);
+      // The first time filaments are chosen for a split, the recipe keeps them for next time.
+      if (planned.length > 1 && !gramsEdited && planned.every((l) => l.filamentId == null))
+        await saveFilamentSplit(
+          tx,
+          r.id,
+          planned.map((l, i) => ({ ...l, filamentId: input.parts![i]!.filamentId })),
+          { reason: "Filaments chosen at Start print" },
+        );
+    } else if (input.secondFilamentId != null) {
       if (input.secondFilamentId === input.filamentId) throw new PrintError("Choose two different filaments.");
       const first = input.firstFilamentGrams;
       if (first == null || first <= 0 || first >= plateGrams)
@@ -407,7 +448,7 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
         printJobId: job!.id,
         filamentId: s.filamentId,
         gramsUsed: s.grams,
-        gramsSource: r.gramsOverride != null ? "override" : "recipe_estimate",
+        gramsSource: r.gramsOverride != null || gramsEdited ? "override" : "recipe_estimate",
         costPerGramUsd: await currentAverage(tx, s.filamentId),
       });
     }

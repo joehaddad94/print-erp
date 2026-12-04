@@ -13,7 +13,10 @@ import { historyFor } from "@/server/edits/engine";
 import { productLabel } from "@/server/products/service";
 import { saveOverridesAction } from "@/server/recipes/actions";
 import { recipeEstimate } from "@/server/recipes/estimate";
-import { getRecipe } from "@/server/recipes/service";
+import { getRecipe, splitOf } from "@/server/recipes/service";
+import { filamentChoices } from "@/server/printing/service";
+import { FilamentSplitForm } from "@/components/recipes/filament-split-form";
+import { partStart } from "@/lib/filament-split";
 import { currentSettings } from "@/server/settings/service";
 
 const s = (v: unknown) => (v == null ? "" : String(v));
@@ -26,12 +29,17 @@ export default async function RecipePage({ params }: PageProps<"/recipes/[id]">)
   const id = Number((await params).id);
   const r = Number.isInteger(id) ? await getRecipe(db(), id) : null;
   if (!r) notFound();
-  const [history, inputs, settings] = await Promise.all([
+  const [history, inputs, settings, filaments] = await Promise.all([
     historyFor(db(), "recipes", id),
     costInputs(db()),
     currentSettings(db()),
+    filamentChoices(db()),
   ]);
-  const est = recipeEstimate(r, r.items, inputs);
+  const split = splitOf(r);
+  const est = recipeEstimate({ ...r, split }, r.items, inputs);
+  const changes = r.colourChanges?.length ?? 0;
+  const filamentName = (fid: number | null) =>
+    fid == null ? "Not chosen" : (filaments.find((f) => f.id === fid)?.name ?? "Deleted filament");
   const first = r.items[0];
   const pieces = r.items.reduce((n, i) => n + i.qtyOnPlate, 0);
   const allowanceDefault = typeof settings.failure_allowance_pct === "number" ? settings.failure_allowance_pct : 12;
@@ -105,7 +113,11 @@ export default async function RecipePage({ params }: PageProps<"/recipes/[id]">)
                 ? `${productLabel({ name: first.productName, variant: first.productVariant })} · ${pieces} pieces on the plate`
                 : `${pieces} on the plate`,
           },
-          { label: "Filament", value: g(est.grams), note: r.material ?? undefined },
+          {
+            label: "Filament",
+            value: g(est.grams),
+            note: split.length > 1 ? `${split.length} colours · ${r.material ?? ""}` : (r.material ?? undefined),
+          },
           {
             label: "Print time",
             value: formatDuration(r.estimatedSeconds),
@@ -115,6 +127,33 @@ export default async function RecipePage({ params }: PageProps<"/recipes/[id]">)
       />
       <div className="grid items-start gap-5 lg:grid-detail">
         <div className="flex min-w-0 flex-col gap-5">
+          <Panel title="Filament per colour" titleId="filament-split">
+            {r.isCurrent ? (
+              <FilamentSplitForm
+                key={JSON.stringify(split)}
+                recipeId={r.id}
+                split={split}
+                filaments={filaments}
+                note={
+                  changes > 1
+                    ? `The file changes colour ${changes - 1} time${changes === 2 ? "" : "s"}. Choose the filament of each part; change grams if the file is off.`
+                    : "The file uses one filament all the way. Add a colour if you change filament by hand."
+                }
+              />
+            ) : (
+              <ol aria-label="Filament per colour" className="-mx-4 -my-2 divide-y divide-border">
+                {split.map((l, i) => (
+                  <li key={i} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2">
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">{filamentName(l.filamentId)}</span>
+                      <span className="text-xs text-ink-muted">{partStart(l, i)}</span>
+                    </span>
+                    <span className="shrink-0 text-sm tabular-nums">{g(l.grams)}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Panel>
           {r.isCurrent ? (
             <Panel title="Your adjustments" titleId="adjustments">
               <ActionForm
