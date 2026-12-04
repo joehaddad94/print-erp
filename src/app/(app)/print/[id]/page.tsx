@@ -133,7 +133,21 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
       defaults={defaults}
       submitLabel={finished ? "Save changes" : "Finish print"}
       cancelHref={finished ? `/print/${id}` : "/"}
-      products={productList?.map((p) => ({ id: p.id, name: productLabel(p) }))}
+      products={
+        productList
+          ? [
+              ...productList.map((p) => ({ id: p.id, name: productLabel(p) })),
+              // A line whose product was deleted keeps it as its choice, so saving never moves it by accident.
+              ...items
+                .filter(
+                  (it, k, all) =>
+                    !productList.some((p) => p.id === it.productId) &&
+                    all.findIndex((x) => x.productId === it.productId) === k,
+                )
+                .map((it) => ({ id: it.productId, name: `${it.name} (deleted)` })),
+            ]
+          : undefined
+      }
     />
   );
   const recipe = `${job.recipe.name} · v${job.recipe.version}`;

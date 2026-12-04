@@ -3,11 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
-import { requireUser } from "@/server/auth/session";
+import { requireOwner, requireUser } from "@/server/auth/session";
 import { failure, formValues, validate, type FormState } from "@/server/form";
 import { productSchema } from "./schema";
 import { saveInlineField, type InlineResult } from "@/server/inline";
-import { createProduct, getProduct, updateProduct } from "./service";
+import { createProduct, deleteProduct, getProduct, ProductDeleteError, updateProduct } from "./service";
 
 /** Add (id null) or edit a product; edits are logged (D13). */
 export async function saveProductAction(id: number | null, _prev: FormState, fd: FormData): Promise<FormState> {
@@ -51,4 +51,21 @@ export async function updateProductFieldAction(id: number, field: string, raw: s
     revalidatePath("/products");
   }
   return res;
+}
+
+/**
+ * Delete a product (Joe, Dec 4): owner only, enforced here, not just by hiding the button. Soft
+ * delete with its stock item; refused while an open order, running print or parts list needs it.
+ */
+export async function deleteProductAction(id: number) {
+  const me = await requireOwner();
+  try {
+    await deleteProduct(db(), id, me.id);
+  } catch (e) {
+    const msg = e instanceof ProductDeleteError ? e.message : "Couldn't delete. Nothing was changed. Try again.";
+    redirect(`/products/${id}?error=${encodeURIComponent(msg)}`);
+  }
+  for (const p of ["/products", "/recipes", "/stock", "/print", "/assemble", "/orders/new", "/history"])
+    revalidatePath(p);
+  redirect("/products?deleted=1");
 }

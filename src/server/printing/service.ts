@@ -23,8 +23,9 @@ import { allocate } from "@/server/orders/allocate";
 import { isLow } from "@/lib/filament";
 import { appDefaults, currentSettings } from "@/server/settings/service";
 import { currentAverage, onHand, recordMovement, replayAverages } from "@/server/stock/ledger";
+import { stockItemOf } from "@/server/stock/items";
 import type { ImportInput } from "@/server/recipes/schema";
-import { prepareImport, saveImport } from "@/server/recipes/service";
+import { prepareImport, printsNoDeletedProduct, saveImport } from "@/server/recipes/service";
 import { computeFinish, type FinishResult, type JobForFinish } from "./compute";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -178,7 +179,7 @@ export async function startOptions(db: Db) {
     db
       .select()
       .from(recipes)
-      .where(and(eq(recipes.isCurrent, true), isNull(recipes.deletedAt)))
+      .where(and(eq(recipes.isCurrent, true), isNull(recipes.deletedAt), printsNoDeletedProduct))
       .orderBy(asc(recipes.name)),
     db
       .select()
@@ -332,6 +333,19 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
       .where(and(eq(recipeItems.recipeId, r.id), isNull(recipeItems.deletedAt)))
       .orderBy(asc(recipeItems.id));
     if (items.length === 0) throw new PrintError("That recipe has no items.");
+    const gone = await tx
+      .select({ name: products.name })
+      .from(products)
+      .where(
+        and(
+          inArray(
+            products.id,
+            items.map((i) => i.productId),
+          ),
+          isNotNull(products.deletedAt),
+        ),
+      );
+    if (gone.length) throw new PrintError(`${gone[0]!.name} was deleted. Restore it in Change history to print it.`);
     const plateGrams = r.gramsOverride ?? r.totalGrams;
     if (plateGrams == null) throw new PrintError("That recipe has no grams. Set actual grams on the recipe.");
 
@@ -496,11 +510,8 @@ export type FinishFormInput = {
 
 /** Finished stock item for a product or part, created on first use. */
 async function productStockItem(tx: Tx, productId: number): Promise<number> {
-  const [existing] = await tx
-    .select({ id: stockItems.id })
-    .from(stockItems)
-    .where(and(eq(stockItems.productId, productId), isNull(stockItems.deletedAt)));
-  if (existing) return existing.id;
+  const existing = await stockItemOf(tx, productId);
+  if (existing) return existing;
   const [p] = await tx.select().from(products).where(eq(products.id, productId));
   const [row] = await tx
     .insert(stockItems)

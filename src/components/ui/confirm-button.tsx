@@ -17,6 +17,7 @@ export function ConfirmButton({
   variant = "quiet",
   className,
   ariaLabel,
+  blocked = false,
 }: {
   children: ReactNode;
   title: string;
@@ -27,6 +28,8 @@ export function ConfirmButton({
   variant?: ButtonVariant;
   className?: string;
   ariaLabel?: string;
+  /** The body says why it can't be done yet: only a Close button, no confirm. */
+  blocked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [pending, start] = useTransition();
@@ -57,20 +60,22 @@ export function ConfirmButton({
           {body ? <div className="text-md text-ink-soft">{body}</div> : null}
           <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
             <Button variant="secondary" onClick={() => ref.current?.close()} autoFocus>
-              Keep it
+              {blocked ? "Close" : "Keep it"}
             </Button>
-            <Button
-              variant="danger"
-              pending={pending}
-              onClick={() =>
-                start(async () => {
-                  await action();
-                  ref.current?.close();
-                })
-              }
-            >
-              {confirmLabel}
-            </Button>
+            {blocked ? null : (
+              <Button
+                variant="danger"
+                pending={pending}
+                onClick={() =>
+                  start(async () => {
+                    await action();
+                    ref.current?.close();
+                  })
+                }
+              >
+                {confirmLabel}
+              </Button>
+            )}
           </div>
         </div>
       </dialog>

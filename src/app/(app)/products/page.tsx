@@ -98,6 +98,11 @@ export default async function ProductsPage({ searchParams }: PageProps<"/product
   return (
     <div className="flex flex-col gap-5">
       <PageHeader title="Products" description="What you sell, and the parts you assemble them from." action={add} />
+      {sp.deleted === "1" ? (
+        <p role="status" className="rounded-md bg-success-bg px-3 py-2 text-sm text-success">
+          Product deleted. Its past prints and sales keep their numbers, and Change history can restore it.
+        </p>
+      ) : null}
       {all.length === 0 ? (
         <EmptyState title="No products yet">Importing a recipe also creates its products.</EmptyState>
       ) : (

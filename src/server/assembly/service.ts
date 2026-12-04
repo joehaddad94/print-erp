@@ -15,6 +15,7 @@ import {
 import { softDeleteLogged, type Tx } from "@/server/edits/engine";
 import { allocate } from "@/server/orders/allocate";
 import { currentAverage, onHand, recordMovement } from "@/server/stock/ledger";
+import { stockItemOf } from "@/server/stock/items";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -24,11 +25,8 @@ const label = (p: { name: string; variant: string | null }) => (p.variant ? `${p
 
 /** Stock item for a product or part, created on first use (pieces). */
 export async function stockFor(tx: Db | Tx, productId: number): Promise<number> {
-  const [s] = await tx
-    .select({ id: stockItems.id })
-    .from(stockItems)
-    .where(and(eq(stockItems.productId, productId), isNull(stockItems.deletedAt)));
-  if (s) return s.id;
+  const s = await stockItemOf(tx, productId);
+  if (s) return s;
   const [p] = await tx.select().from(products).where(eq(products.id, productId));
   if (!p) throw new AssemblyError("Product not found.");
   const [row] = await tx

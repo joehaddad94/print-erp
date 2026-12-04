@@ -19,6 +19,7 @@ import {
 import { updateLogged } from "@/server/edits/engine";
 import { currentSettings, setSetting } from "@/server/settings/service";
 import { restoreDeletedJob } from "@/server/printing/service";
+import { restoreProductStock } from "@/server/products/service";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -269,6 +270,8 @@ export async function restoreChange(db: Db, logId: number, userId: number): Prom
         action: "edit",
         editedBy: userId,
       });
+      if (log.tableName === "products" && row.deletedAt instanceof Date)
+        await restoreProductStock(tx, log.rowId, row.deletedAt, userId, reason);
       return { ok: true };
     }
 
