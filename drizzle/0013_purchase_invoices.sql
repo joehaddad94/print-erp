@@ -42,3 +42,5 @@ WHERE e.purchase_id IS NULL AND e.category IN ('filament', 'packaging', 'machine
 	END;
 --> statement-breakpoint
 UPDATE "purchases" SET "extra" = "extra" - 'group_key' WHERE "extra" ? 'group_key';
+--> statement-breakpoint
+ALTER TABLE "purchases" ENABLE ROW LEVEL SECURITY;
