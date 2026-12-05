@@ -9,7 +9,7 @@ async function addExpense(page: Page, fill: () => Promise<void>, kind: "purchase
   await page.goto(kind === "purchase" ? "/purchases/new" : "/expenses/new");
   await fill();
   await page.getByRole("button", { name: kind === "purchase" ? "Save purchase" : "Save expense" }).click();
-  await expect(page).toHaveURL(kind === "purchase" ? /\/purchases$/ : /\/expenses$/);
+  await expect(page).toHaveURL(kind === "purchase" ? /\/purchases\/\d+$/ : /\/expenses$/);
 }
 
 test("S-01 settings: click to change the electricity price; it is dated and the warning disappears", async ({
@@ -50,7 +50,7 @@ test("S-03/S-04 LBP filament purchase converts to USD and shows as a purchase", 
     page,
     async () => {
       await newStockItem(page, "Filament");
-      await page.getByLabel("Total paid").fill("1,790,000");
+      await page.getByLabel("Line total").fill("1,790,000");
       await page.getByRole("radio", { name: "LBP" }).check();
       await page.getByLabel("LBP per USD").fill("89500");
       await page.getByLabel("Material", { exact: true }).fill("PLA");
@@ -108,7 +108,7 @@ test("S-03 purchase: search picks a supplier; + New supplier adds one and picks 
   const box = page.getByRole("combobox", { name: "Supplier" });
   await page.goto("/purchases/new");
   await newStockItem(page, "Packaging");
-  await page.getByLabel("Total paid").fill("7");
+  await page.getByLabel("Line total").fill("7");
   await page.getByLabel("New item name").fill(`Tape A ${name}`);
   await page.getByLabel("Quantity").fill("1");
 
@@ -116,7 +116,7 @@ test("S-03 purchase: search picks a supplier; + New supplier adds one and picks 
   await box.fill(name);
   await expect(page.getByRole("listbox", { name: "Suppliers" }).getByRole("option")).toHaveCount(0);
   await expect(page.getByRole("listbox", { name: "Suppliers" })).toContainText(/No suppliers? (matches|yet)/);
-  await page.getByLabel("Total paid").click();
+  await page.getByLabel("Line total").click();
   await page.getByRole("button", { name: "Save purchase" }).click();
   await expect(page.getByText(`“${name}” isn't a supplier yet.`)).toBeVisible();
   await expect(box).toHaveValue(name);
@@ -141,14 +141,14 @@ test("S-03 purchase: search picks a supplier; + New supplier adds one and picks 
   await expect(box).toHaveValue(name);
   await expect(page).toHaveURL(/\/purchases\/new$/);
   await page.getByRole("button", { name: "Save purchase" }).click();
-  await expect(page).toHaveURL(/\/purchases$/);
+  await expect(page).toHaveURL(/\/purchases\/\d+$/);
   await page.goto("/suppliers");
   await expect(page.locator(":is(tr, li):visible").filter({ hasText: name })).toContainText("$7");
 
   // Next purchase: search finds it; adding the same name again reuses it, no duplicate.
   await page.goto("/purchases/new");
   await newStockItem(page, "Packaging");
-  await page.getByLabel("Total paid").fill("3");
+  await page.getByLabel("Line total").fill("3");
   await page.getByLabel("New item name").fill(`Tape B ${name}`);
   await page.getByLabel("Quantity").fill("1");
   await page.getByRole("button", { name: "+ New supplier" }).click();
@@ -158,7 +158,7 @@ test("S-03 purchase: search picks a supplier; + New supplier adds one and picks 
   await page.getByRole("button", { name: "Clear supplier" }).click();
   await pickSupplier(page, name);
   await page.getByRole("button", { name: "Save purchase" }).click();
-  await expect(page).toHaveURL(/\/purchases$/);
+  await expect(page).toHaveURL(/\/purchases\/\d+$/);
   await page.goto("/suppliers");
   await expect(page.locator(":is(tr, li):visible").filter({ hasText: name })).toHaveCount(1);
   await expect(page.locator(":is(tr, li):visible").filter({ hasText: name })).toContainText("$10");
@@ -197,4 +197,43 @@ test("suppliers: add one, its page shows the WhatsApp number", async ({ page }, 
   await page.goto("/suppliers");
   await page.locator(":is(tr, li):visible").filter({ hasText: name }).getByRole("link").first().click();
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+});
+
+test("Purchases list one row per invoice; opening it shows its items, each editable", async ({ page }, info) => {
+  const t = `${info.project.name}${Date.now() % 100000}`;
+  await page.goto("/purchases/new");
+  await page.getByLabel("Invoice no.").fill(`INV-${t}`);
+  await newStockItem(page, "Packaging");
+  await page.getByLabel("New item name").fill(`Box ${t}`);
+  await page.getByLabel("Quantity").fill("10");
+  await page.getByLabel("Line total").fill("5");
+  await page.getByRole("button", { name: "Add another item" }).click();
+  const second = page.getByRole("group", { name: "Item 2", exact: true });
+  await second.getByRole("combobox", { name: "What did you buy?" }).click();
+  await second.getByRole("option", { name: "New stock item" }).click();
+  await second.getByRole("radio", { name: "Packaging", exact: true }).check();
+  await second.getByLabel("New item name").fill(`Bag ${t}`);
+  await second.getByLabel("Quantity").fill("20");
+  await second.getByLabel("Line total").fill("3");
+  await expect(page.getByText("Invoice total").locator("..")).toContainText("$8.00");
+  await page.getByRole("button", { name: "Save purchase" }).click();
+  await expect(page).toHaveURL(/\/purchases\/\d+$/);
+  await expect(page.getByText(`Invoice INV-${t}`)).toBeVisible();
+  await checkPage(page);
+
+  await page.goto(`/purchases?q=INV-${t}`);
+  const row = page.locator(":is(tr, li):visible").filter({ hasText: `Box ${t}` });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText(`Bag ${t}`);
+  await expect(row).toContainText("$8.00");
+  await row.getByRole("link").first().click();
+  await expect(page).toHaveURL(/\/purchases\/\d+$/);
+  const item = page.locator(":is(tr, li):visible").filter({ hasText: `Bag ${t}` });
+  await item.getByRole("link").first().click();
+  await expect(page.getByRole("heading", { name: "Edit item" })).toBeVisible();
+  await page.getByLabel("Line total").fill("4");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page).toHaveURL(/\/purchases\/\d+$/);
+  await expect(item.getByText(/✎ Edited/)).toBeVisible();
+  await expect(page.locator("div:visible").filter({ hasText: /^Total\$9\.00$/ })).toHaveCount(1);
 });

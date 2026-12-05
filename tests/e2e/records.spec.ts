@@ -103,12 +103,12 @@ test.describe("suppliers", () => {
 
     await page.goto("/purchases/new");
     await newStockItem(page, "Packaging");
-    await page.getByLabel("Total paid").fill("12.5");
+    await page.getByLabel("Line total").fill("12.5");
     await page.getByLabel("New item name").fill(`Bag ${uid(info)}`);
     await page.getByLabel("Quantity").fill("5");
     await pickSupplier(page, name);
     await page.getByRole("button", { name: "Save purchase" }).click();
-    await expect(page).toHaveURL(/\/purchases$/);
+    await expect(page).toHaveURL(/\/purchases\/\d+$/);
 
     await page.goto("/suppliers");
     await page.locator(":is(tr, li):visible").filter({ hasText: name }).getByRole("link").first().click();

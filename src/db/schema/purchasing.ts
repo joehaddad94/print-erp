@@ -45,6 +45,29 @@ export const suppliers = pgTable("suppliers", {
   mapUrl: text("map_url"),
 });
 
+/**
+ * A purchase invoice: one trip to a supplier, one payment, many lines (Joe, Dec 4). Its lines are
+ * `expenses` rows with `purchase_id`; they carry copies of the date, supplier, currency, rate and
+ * payment method, kept in step by the service, so cost and stock code reads lines as before.
+ */
+export const purchases = pgTable(
+  "purchases",
+  {
+    ...baseColumns(),
+    spentOn: date("spent_on").notNull().defaultNow(),
+    supplierId: integer("supplier_id").references(() => suppliers.id),
+    currency: currencyEnum("currency").notNull().default("USD"),
+    rateToUsd: rate("rate_to_usd").notNull().default(1),
+    paymentMethod: paymentMethodEnum("payment_method"),
+    /** The supplier's invoice or receipt number, if there is one. */
+    reference: text("reference"),
+  },
+  (t) => [
+    check("purchases_rate_positive", sql`${t.rateToUsd} > 0`),
+    check("purchases_usd_rate_is_one", sql`${t.currency} <> 'USD' or ${t.rateToUsd} = 1`),
+  ],
+);
+
 /** Money out. Filament, packaging and machine categories create stock or a machine in the same transaction (D9). */
 export const expenses = pgTable(
   "expenses",
@@ -69,6 +92,8 @@ export const expenses = pgTable(
      * stock and the weighted average stay per material + colour (D23). For "cheapest brand" later.
      */
     brand: text("brand"),
+    /** Filament, packaging and machine lines: the invoice they belong to. Running costs: null. */
+    purchaseId: integer("purchase_id").references(() => purchases.id),
   },
   (t) => [
     check("expenses_rate_positive", sql`${t.rateToUsd} > 0`),

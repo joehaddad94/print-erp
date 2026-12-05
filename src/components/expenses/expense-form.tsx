@@ -38,6 +38,7 @@ export function ExpenseForm({
   brands = [],
   lbpRate,
   editing = false,
+  line,
   kind,
   cancelHref,
 }: {
@@ -50,6 +51,11 @@ export function ExpenseForm({
   brands?: string[];
   lbpRate?: string;
   editing?: boolean;
+  /**
+   * An item on a purchase invoice: date, supplier, currency and payment belong to the invoice and
+   * are edited there, so they ride along hidden and the amount is this item's line total.
+   */
+  line?: string;
   /** R7: a purchase (into stock or a machine) or a running cost. On edit it follows the category. */
   kind?: "purchase" | "expense";
   cancelHref?: string;
@@ -91,11 +97,26 @@ export function ExpenseForm({
           />
         )}
         {!purchase ? <TextField name="description" label="What" optional placeholder="Fiber, December" /> : null}
-        <div className="grid grid-cols-2 gap-3">
-          <NumberField name="amount" label="Amount" />
-          <DateField name="spentOn" label="Date" />
-        </div>
-        <CurrencyFields lbpRateDefault={lbpRate} />
+        {line ? (
+          <>
+            <p className="text-sm text-ink-muted">
+              On <span className="font-medium text-ink">{line}</span>. Date, supplier, currency and payment are changed
+              on the purchase.
+            </p>
+            {["spentOn", "currency", "lbpRate", "supplierId", "paymentMethod"].map((k) => (
+              <input key={k} type="hidden" name={k} value={defaults[k] ?? ""} />
+            ))}
+            <NumberField name="amount" label="Line total" prefix={defaults.currency === "LBP" ? "LBP" : "$"} />
+          </>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <NumberField name="amount" label="Amount" />
+              <DateField name="spentOn" label="Date" />
+            </div>
+            <CurrencyFields lbpRateDefault={lbpRate} />
+          </>
+        )}
 
         {category === "filament" ? (
           <fieldset className="flex flex-col gap-4 rounded-md border border-border p-3">
@@ -171,7 +192,7 @@ export function ExpenseForm({
         ) : null}
         {category === "machine" && editing ? <input type="hidden" name="machineName" value="(kept)" /> : null}
 
-        {purchase ? (
+        {line ? null : purchase ? (
           <div className="grid items-start gap-3 sm:grid-cols-2">
             <SelectField name="paymentMethod" label="Paid with" options={PAID_WITH} />
             <SupplierPicker suppliers={suppliers} />

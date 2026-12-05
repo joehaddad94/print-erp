@@ -3,12 +3,12 @@ import { PurchaseForm } from "@/components/expenses/purchase-form";
 import { PageHeader } from "@/components/ui";
 import { db } from "@/db";
 import { requireUser } from "@/server/auth/session";
-import { createExpenseAction } from "@/server/expenses/actions";
+import { createPurchaseAction } from "@/server/purchases/actions";
 import { purchaseStockOptions } from "@/server/expenses/service";
 import { expenseFormOptions } from "../../expenses/options";
 
 /**
- * Add purchase (prototype /purchases/new): filament or packaging into stock. Machines: /machines/new.
+ * Add purchase (prototype /purchases/new): one invoice with every item on it, into stock. Machines: /machines/new.
  * ?supplier=<id> pre-picks the supplier (from their page).
  */
 export default async function NewPurchasePage({ searchParams }: PageProps<"/purchases/new">) {
@@ -22,7 +22,7 @@ export default async function NewPurchasePage({ searchParams }: PageProps<"/purc
     <div className="flex flex-col gap-5">
       <PageHeader back={{ href: "/purchases", label: "Purchases" }} title="Add purchase" />
       <PurchaseForm
-        action={createExpenseAction}
+        action={createPurchaseAction}
         defaults={{
           spentOn: today,
           currency: opts.currency,
