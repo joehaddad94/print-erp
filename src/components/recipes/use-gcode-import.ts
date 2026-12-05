@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { GcodeFormatError, gramsMatch, parseGcodeFile, type ParsedGcode } from "@/lib/gcode";
 import { findDuplicateAction } from "@/server/recipes/actions";
 import { NAME_MAX } from "@/server/form";
 import type { ImportInput } from "@/server/recipes/schema";
-import { sha256OfFile } from "./gcode-client";
+import { sha256OfFile, startUpload, type PendingUpload } from "./gcode-client";
 import { fillGrams, type GramsRow, num, round, splitEvenly } from "./grams-split";
 
 export { num, round };
@@ -46,18 +46,23 @@ function rowsFor(parsed: ParsedGcode, previous: RecipeGroup["items"]): ImportRow
 
 /**
  * Reading a .gcode and filling in what a recipe needs (D14, D17), shared by Import and by
- * Start print's "From a .gcode file". The file is read in the browser; nothing is uploaded here.
+ * Start print's "From a .gcode file". The file is read in the browser; a new (not duplicate)
+ * file starts uploading as soon as it is read (Dec 4), so the upload runs while Joe fills in the form.
  */
 export function useGcodeImport({
   tolerance,
   initialGroup,
   onParsed,
+  upload,
 }: {
   tolerance: { grams: number; pct: number };
   initialGroup?: RecipeGroup;
   /** Called after a new (not duplicate) file is read, e.g. to suggest a recipe to version. */
   onParsed?: (parsed: ParsedGcode) => RecipeGroup | undefined;
+  /** Sends the file to storage and returns its URL. */
+  upload: (file: File) => Promise<string>;
 }) {
+  const pending = useRef<PendingUpload | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [parsed, setParsed] = useState<ParsedGcode | null>(null);
   const [rows, setRows] = useState<ImportRow[]>([]);
@@ -98,6 +103,8 @@ export function useGcodeImport({
       if (g) setName(g.name);
       else if (!name || !initialGroup) setName(defaultName(p, f));
       setDuplicate(dup);
+      // Upload now, in the background; fileUrl() waits for it when Joe saves or starts.
+      if (!dup && pending.current?.file !== f) pending.current = startUpload(f, upload);
     } catch (e) {
       setError(e instanceof GcodeFormatError ? e.message : "This file couldn't be read as G-code.");
     } finally {
@@ -180,6 +187,13 @@ export function useGcodeImport({
   /** A new file whose details are complete; a duplicate is never ready (it is used, not imported). */
   const ready = !!file && !!parsed && !duplicate && filled && !!check?.ok && confirmedOk && !!name.trim() && !reading;
 
+  /** The stored file's URL: waits for the background upload (or starts it, e.g. after a duplicate). */
+  function fileUrl(): Promise<string> {
+    if (!file) return Promise.reject(new Error("No file"));
+    if (pending.current?.file !== file) pending.current = startUpload(file, upload);
+    return pending.current.get();
+  }
+
   /** The import payload, once the file is uploaded and has a URL. */
   function payload(fileUrl: string): ImportInput {
     return {
@@ -239,6 +253,7 @@ export function useGcodeImport({
     check,
     ready,
     choose,
+    fileUrl,
     payload,
   };
 }

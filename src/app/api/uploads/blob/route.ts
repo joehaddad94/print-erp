@@ -8,11 +8,13 @@ import {
 import { currentUser } from "@/server/auth/session";
 import { storageMode } from "@/server/storage";
 
-const ALLOWED_TYPES = ["text/x-gcode", "application/octet-stream", "text/plain"];
+const ALLOWED_TYPES = ["text/x-gcode", "application/octet-stream", "text/plain", "application/gzip"];
 const MAX_BYTES = 200 * 1024 * 1024;
 
 function checkPath(pathname: string) {
-  if (!pathname.toLowerCase().endsWith(".gcode")) throw new Error("Only .gcode files");
+  // .gcode.gz: gzipped in the browser (Dec 4); the server unzips on read.
+  const p = pathname.toLowerCase();
+  if (!p.endsWith(".gcode") && !p.endsWith(".gcode.gz")) throw new Error("Only .gcode files");
 }
 
 /**
