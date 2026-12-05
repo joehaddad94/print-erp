@@ -44,6 +44,7 @@ export default async function SupplierPage({ params }: PageProps<"/suppliers/[id
   if (!sup) notFound();
   const rows = (await listExpenses(db())).filter((e) => e.supplierId === id);
   const n = rows.length;
+  const invoices = new Set(rows.map((e) => e.purchaseId ?? `e${e.id}`)).size;
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Beirut" });
   const month = rows.filter((e) => e.spentOn.startsWith(today.slice(0, 7)));
   const monthName = new Date().toLocaleDateString("en-GB", { month: "long", timeZone: "Asia/Beirut" });
@@ -86,7 +87,11 @@ export default async function SupplierPage({ params }: PageProps<"/suppliers/[id
       />
       <StatStrip
         items={[
-          { label: "Spent in total", value: usd(sup.totalUsd), note: `${n} purchase${n === 1 ? "" : "s"}` },
+          {
+            label: "Spent in total",
+            value: usd(sup.totalUsd),
+            note: `${invoices} purchase${invoices === 1 ? "" : "s"}`,
+          },
           { label: "This month", value: usd(month.reduce((t, e) => t + paid(e), 0)), note: monthName },
           {
             label: material ? `${material} price last paid` : "Filament price last paid",
@@ -115,7 +120,7 @@ export default async function SupplierPage({ params }: PageProps<"/suppliers/[id
               columns={columns}
               rows={rows}
               rowKey={(e) => e.id}
-              rowHref={(e) => `/expenses/${e.id}`}
+              rowHref={(e) => (e.purchaseId ? `/purchases/${e.purchaseId}` : `/expenses/${e.id}`)}
               phoneRow={(e) => ({
                 title: e.purchaseQty ? `${item(e)} · ${qty(e)}` : item(e),
                 subtitle: `${day(e.spentOn)} · ${unit(e)}`,

@@ -1,13 +1,13 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
-import { expenses, machines, stockAvailable, stockItems, stockMovements, suppliers } from "@/db/schema";
+import { expenses, machines, purchases, stockAvailable, stockItems, stockMovements, suppliers } from "@/db/schema";
 import { rateToUsdFromLbpRate } from "@/lib/money";
-import { lastEdited, softDeleteLogged, updateLogged } from "@/server/edits/engine";
+import { lastEdited, softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
 import { currentAverage, recordMovement, replayAverages } from "@/server/stock/ledger";
 import { isPurchase, type ExpenseInput } from "./schema";
 
-type Db = PostgresJsDatabase<typeof schema>;
+type Db = PostgresJsDatabase<typeof schema> | Tx;
 
 const rateFor = (i: ExpenseInput) => (i.currency === "USD" ? 1 : rateToUsdFromLbpRate(i.lbpRate!));
 
@@ -49,10 +49,25 @@ export async function listFilamentBrands(db: Db) {
  * D9: a purchase is entered once and creates the expense plus the stock (filament grams at
  * price per gram, packaging pieces) or the machine, in one transaction.
  */
-export async function createExpense(db: Db, i: ExpenseInput) {
+export async function createExpense(db: Db, i: ExpenseInput, opts: { purchaseId?: number } = {}) {
   return db.transaction(async (tx) => {
     const rateToUsd = rateFor(i);
     const usd = i.amount * rateToUsd;
+    // A purchase line always sits on an invoice; one entered on its own (a machine) gets its own.
+    let purchaseId = opts.purchaseId ?? null;
+    if (purchaseId == null && isPurchase(i.category)) {
+      const [p] = await tx
+        .insert(purchases)
+        .values({
+          spentOn: i.spentOn,
+          supplierId: i.supplierId,
+          currency: i.currency,
+          rateToUsd,
+          paymentMethod: i.paymentMethod ?? null,
+        })
+        .returning({ id: purchases.id });
+      purchaseId = p!.id;
+    }
     const [expense] = await tx
       .insert(expenses)
       .values({
@@ -68,6 +83,7 @@ export async function createExpense(db: Db, i: ExpenseInput) {
         paymentMethod: i.paymentMethod ?? null,
         repeatsMonthly: i.repeatsMonthly,
         brand: await canonicalBrand(tx, i),
+        purchaseId,
       })
       .returning();
 
@@ -147,9 +163,22 @@ export async function createExpense(db: Db, i: ExpenseInput) {
  * its stock movement (logged) and replays the item's averages (plan §3.10).
  * The category and what was bought can't change on edit: delete and re-enter instead.
  */
-export async function updateExpense(db: Db, id: number, i: ExpenseInput, userId?: number) {
+export async function updateExpense(db: Db, id: number, input: ExpenseInput, userId?: number) {
   return db.transaction(async (tx) => {
-    const rateToUsd = rateFor(i);
+    // A line on an invoice takes its date, supplier, currency, rate and payment from the invoice.
+    const [own] = await tx.select({ purchaseId: expenses.purchaseId }).from(expenses).where(eq(expenses.id, id));
+    const [inv] = own?.purchaseId ? await tx.select().from(purchases).where(eq(purchases.id, own.purchaseId)) : [];
+    const i: ExpenseInput = inv
+      ? {
+          ...input,
+          spentOn: inv.spentOn,
+          supplierId: inv.supplierId,
+          currency: inv.currency,
+          lbpRate: inv.currency === "LBP" ? 1 / inv.rateToUsd : null,
+          paymentMethod: (inv.paymentMethod ?? undefined) as ExpenseInput["paymentMethod"],
+        }
+      : input;
+    const rateToUsd = inv ? inv.rateToUsd : rateFor(i);
     const { row } = await updateLogged(
       tx,
       expenses,

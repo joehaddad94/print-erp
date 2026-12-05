@@ -36,6 +36,7 @@ const SPEC_TABLES = [
   "order_items",
   "payments",
   "expenses",
+  "purchases",
   "settings",
   "adjustments",
   "edit_log",
@@ -71,7 +72,7 @@ async function makeRecipeAndPrinter() {
 }
 
 describe("F-01/F-02 migrations and tables", () => {
-  it("has exactly the 22 spec tables, each with the six common columns", async () => {
+  it("has exactly the 23 spec tables, each with the six common columns", async () => {
     const rows = await client<
       { tablename: string }[]
     >`select tablename from pg_tables where schemaname = 'public' and tablename not like '\_before\_%' order by 1`;

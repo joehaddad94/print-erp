@@ -36,7 +36,7 @@ export const AREAS = {
     tables: ["print_jobs", "print_job_items", "print_job_filaments", "recipes", "machines"],
   },
   stock: { label: "Stock", tables: ["stock_movements", "stock_items", "products", "product_parts"] },
-  money: { label: "Money", tables: ["expenses", "suppliers"] },
+  money: { label: "Money", tables: ["purchases", "expenses", "suppliers"] },
   settings: { label: "Settings and people", tables: ["settings", "users"] },
 } as const;
 export type Area = keyof typeof AREAS;
@@ -46,6 +46,7 @@ const areaOf = (table: string): Area | null =>
 
 const LINKS: Record<string, string> = {
   expenses: "/expenses/",
+  purchases: "/purchases/",
   machines: "/machines/",
   suppliers: "/suppliers/",
   products: "/products/",
@@ -124,6 +125,9 @@ const FIELD_LABELS: Record<string, string> = {
   due_on: "Due date",
   paid_on: "Paid on",
   rate_to_usd: "Rate",
+  spent_on: "Date",
+  payment_method: "Paid with",
+  supplier_id: "Supplier",
   qty_reserved: "Reserved",
   grams_override: "Grams",
   filament_split: "Filament per colour",
@@ -152,6 +156,7 @@ const NAMED: Record<string, { table: PgTable; col: PgColumn; id: PgColumn }> = {
 };
 const PREFIX: Record<string, string> = {
   orders: "Order",
+  purchases: "Purchase",
   order_items: "Order line",
   payments: "Payment",
   print_jobs: "Print",
