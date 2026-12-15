@@ -60,6 +60,7 @@ export function FinishForm({
   submitLabel,
   cancelHref = "/",
   products,
+  platesLeft = 0,
 }: {
   action: (prev: FormState, fd: FormData) => Promise<FormState>;
   job: JobForFinish;
@@ -71,6 +72,8 @@ export function FinishForm({
   cancelHref?: string;
   /** Edit only: lets each line go to stock as another product (a print logged under the wrong one). */
   products?: { id: number; name: string }[];
+  /** Plates still to print after this one (Start "Plates", Dec 15). */
+  platesLeft?: number;
 }) {
   const [state, formAction, pending] = useActionState(action, {});
   const v = (k: string, fallback: string) => state.values?.[k] ?? fallback;
@@ -391,6 +394,26 @@ export function FinishForm({
             );
           })}
         </Card>
+
+        {platesLeft > 0 ? (
+          <Card className="flex flex-col gap-1">
+            <h2 className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
+              {platesLeft} more plate{platesLeft === 1 ? "" : "s"} planned
+            </h2>
+            <label className="flex min-h-control items-center gap-3 text-md">
+              <input
+                type="checkbox"
+                name="allPlates"
+                defaultChecked={v("allPlates", "") === "on"}
+                className="size-control shrink-0 accent-action"
+              />
+              All {platesLeft + 1} plates are printed. Log the other {platesLeft} the same way.
+            </label>
+            <p className="text-xs text-ink-muted">
+              Leave it off to start the next plate after this one. Each plate becomes its own print you can edit.
+            </p>
+          </Card>
+        ) : null}
       </div>
 
       <aside className="flex min-w-0 flex-col lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">

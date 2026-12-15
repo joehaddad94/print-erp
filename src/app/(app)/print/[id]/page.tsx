@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { FinishForm, type FinishDefaults } from "@/components/printing/finish-form";
-import { Badge, ConfirmButton, PageHeader, Panel, Timeline, buttonClass } from "@/components/ui";
+import { Badge, Callout, ConfirmButton, PageHeader, Panel, Timeline, buttonClass } from "@/components/ui";
 import { Icon } from "@/components/shell/icons";
 import { Link } from "@/components/ui/link";
 import { computeFinish } from "@/server/printing/compute";
@@ -8,8 +8,9 @@ import { db } from "@/db";
 import { formatMoney } from "@/lib/money";
 import { requireUser } from "@/server/auth/session";
 import { historyFor } from "@/server/edits/engine";
-import { deletePrintAction, editPrintAction, finishPrintAction } from "@/server/printing/actions";
-import { getJob, jobForFinish, printStockImpact } from "@/server/printing/service";
+import { deletePrintAction, editPrintAction, finishPrintAction, logAgainAction } from "@/server/printing/actions";
+import { LogAgainButton } from "@/components/printing/log-again";
+import { getJob, jobForFinish, platesLeft, printStockImpact } from "@/server/printing/service";
 import { listProducts, productLabel } from "@/server/products/service";
 
 const s = (v: number | null | undefined) => (v == null ? "" : String(Number(v.toFixed(3))));
@@ -114,6 +115,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
       Delete
     </ConfirmButton>
   );
+  const left = platesLeft(job);
   const estimated = job.filaments.some((f) => f.line.gramsSource !== "weighed");
   const form = (
     <FinishForm
@@ -132,6 +134,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
       filaments={filaments}
       defaults={defaults}
       submitLabel={finished ? "Save changes" : "Finish print"}
+      platesLeft={finished ? 0 : left}
       cancelHref={finished ? `/print/${id}` : "/"}
       products={
         productList
@@ -217,6 +220,18 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
                 <Icon name="edit" size={15} />
                 Edit
               </Link>
+              <LogAgainButton
+                jobId={id}
+                pieces={
+                  job.items
+                    .filter((i) => (i.line.qtyGood ?? 0) > 0)
+                    .map(
+                      (i) => `${i.line.qtyGood} × ${productLabel({ name: i.productName, variant: i.productVariant })}`,
+                    )
+                    .join(", ") || "nothing"
+                }
+                action={logAgainAction.bind(null, id)}
+              />
               <Link href={`/print?again=${id}`} className={buttonClass("primary")}>
                 <Icon name="plus" size={15} />
                 Print again
@@ -225,6 +240,13 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
           )
         }
       />
+      {left > 0 && !editing ? (
+        <Callout tone="info" title={`${left} more plate${left === 1 ? "" : "s"} planned`}>
+          <Link className="inline-flex min-h-control items-center font-semibold underline" href={`/print?again=${id}`}>
+            Start the next plate
+          </Link>
+        </Callout>
+      ) : null}
       {editing ? (
         form
       ) : (

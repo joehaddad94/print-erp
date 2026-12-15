@@ -3,6 +3,7 @@
 import { Link } from "@/components/ui/link";
 import { useId, useState, type ReactNode } from "react";
 import { ActionForm, useFieldState } from "@/components/form/action-form";
+import { NumberField } from "@/components/form/fields";
 import { uploadGcode } from "@/components/recipes/gcode-client";
 import { ImportDetails } from "@/components/recipes/import-details";
 import { num, useGcodeImport, type ProductOption, type RecipeGroup } from "@/components/recipes/use-gcode-import";
@@ -320,7 +321,11 @@ export function StartForm({
           action={start}
           submitLabel={fromFile ? "Save recipe and start print" : "Start print"}
           cancelHref="/"
-          defaults={{ machineId: printerId, filamentId: autoFilament }}
+          defaults={{
+            machineId: printerId,
+            filamentId: autoFilament,
+            plates: String(again?.platesLeft || 1),
+          }}
           aside={costPanel}
         >
           {again ? (
@@ -422,6 +427,17 @@ export function StartForm({
                 ) : null}
               </>
             )}
+          </Card>
+
+          <Card className="flex flex-col gap-1.5">
+            {again ? <input type="hidden" name="againOf" value={again.jobId} /> : null}
+            <div className="max-w-40">
+              <NumberField name="plates" label="Plates" suffix="×" />
+            </div>
+            <p className="text-xs text-ink-muted">
+              How many times to print this plate. A printer runs one at a time: Finish starts the next one, or logs them
+              all at once if they&rsquo;re already printed.
+            </p>
           </Card>
 
           <Card className="flex flex-col gap-4">

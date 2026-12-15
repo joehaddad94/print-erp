@@ -325,6 +325,10 @@ export type StartInput = {
    * filament's grams are added up into one job line.
    */
   parts?: { filamentId: number; grams: number }[] | null;
+  /** Plates to print in a row (Dec 15): this one plus `plates - 1` kept as "left" on the job. */
+  plates?: number | null;
+  /** "Print again" of this job: its plates left move to the new job. */
+  againOf?: number | null;
 };
 
 /** D33/D34: Start inserts the job with no finished_at and snapshots today's inputs (rule 4). */
@@ -427,6 +431,7 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
           labourMinutes: r.labourMinutes,
           // Filament per part as started, so "Print again" can fill it in (Dec 15).
           parts: input.parts?.length ? input.parts.map((p) => ({ filamentId: p.filamentId, grams: p.grams })) : null,
+          ...(input.plates && input.plates > 1 ? { platesLeft: input.plates - 1 } : {}),
         },
       })
       .returning({ id: printJobs.id })
@@ -454,8 +459,40 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
         costPerGramUsd: await currentAverage(tx, s.filamentId),
       });
     }
+    if (input.againOf != null) await clearPlatesLeft(tx, input.againOf);
     return job!.id;
   }
+}
+
+/** Plates still to print after this job (Start "Plates", Dec 15); 0 when none. */
+export function platesLeft(job: { recipeOverrides: Record<string, unknown> | null }): number {
+  const n = job.recipeOverrides?.platesLeft;
+  return typeof n === "number" && n > 0 ? n : 0;
+}
+
+async function clearPlatesLeft(tx: Tx, jobId: number) {
+  const [j] = await tx
+    .select({ recipeOverrides: printJobs.recipeOverrides })
+    .from(printJobs)
+    .where(eq(printJobs.id, jobId));
+  if (!j || !platesLeft(j)) return;
+  const { platesLeft: _n, ...rest } = j.recipeOverrides!;
+  await tx.update(printJobs).set({ recipeOverrides: rest }).where(eq(printJobs.id, jobId));
+}
+
+/**
+ * Finish, and when the Start asked for more plates and Joe says they're all printed, log the rest
+ * as copies in the same go (Joe, Dec 15: "give me the option to finish all of them").
+ */
+export async function finishAll(db: Db, jobId: number, input: FinishFormInput, now = new Date()) {
+  const result = await finishJob(db, jobId, input, now);
+  const job = (await getJob(db, jobId))!;
+  const left = platesLeft(job);
+  if (left > 0) {
+    await logCopies(db, jobId, left);
+    await db.transaction((tx) => clearPlatesLeft(tx, jobId));
+  }
+  return result;
 }
 
 /**
@@ -540,6 +577,8 @@ export async function printAgain(db: Db, jobId: number) {
     version: current?.version ?? null,
     parts: plan?.parts ?? null,
     filamentId: plan?.filamentId ?? null,
+    /** Plates still to print from that job's Start; they move to the new one. */
+    platesLeft: platesLeft(job),
   };
 }
 
@@ -708,6 +747,131 @@ async function writeLines(tx: Tx, job: Job, result: Extract<FinishResult, { comp
   }
   // R4: finished pieces go to the open orders that need them, due soonest first.
   for (const productId of new Set(job.items.map((l) => l.line.productId))) await allocate(tx, productId);
+}
+
+/** Most copies "Log again" makes in one go. */
+export const MAX_COPIES = 50;
+
+/**
+ * "Log again ×N" (Joe, Dec 15): N finished copies of a finished print, for plates printed but not
+ * logged. Each copy has the same recipe version, printer, filaments, grams, time, good pieces and
+ * cost snapshots, and moves stock like its own Finish. Copies sit back to back just before the
+ * original, so the printer's hours don't overlap. Each copy is an ordinary print (edit, delete).
+ */
+export async function logCopies(db: Db, jobId: number, copies: number): Promise<number[]> {
+  if (!Number.isInteger(copies) || copies < 1 || copies > MAX_COPIES)
+    throw new PrintError(`Enter how many times, from 1 to ${MAX_COPIES}.`);
+  return db.transaction(async (tx) => {
+    const job = await getJob(tx, jobId);
+    if (!job) throw new PrintError("That print no longer exists.");
+    if (!job.finishedAt || job.hours == null) throw new PrintError("Finish this print first, then log it again.");
+    const gone = await tx
+      .select({ name: products.name })
+      .from(products)
+      .where(
+        and(
+          inArray(
+            products.id,
+            job.items.map((i) => i.line.productId),
+          ),
+          isNotNull(products.deletedAt),
+        ),
+      );
+    if (gone.length) throw new PrintError(`${gone[0]!.name} was deleted. Restore it in Change history first.`);
+
+    const ms = job.hours * 3_600_000;
+    const ids: number[] = [];
+    const touched = new Set<number>();
+    for (let k = 1; k <= copies; k++) {
+      const finishedAt = new Date(job.startedAt.getTime() - (k - 1) * ms);
+      const startedAt = new Date(finishedAt.getTime() - ms);
+      const {
+        id: _id,
+        createdAt: _c,
+        updatedAt: _u,
+        deletedAt: _d,
+        recipe: _r,
+        machine: _m,
+        items,
+        filaments,
+        ...row
+      } = job;
+      const { platesLeft: _left, plannedSplit: _ps, ...overrides } = job.recipeOverrides ?? {};
+      const base = { ...overrides, copyOf: job.id };
+      const [copy] = await tx
+        .insert(printJobs)
+        .values({ ...row, startedAt, finishedAt, recipeOverrides: base })
+        .returning({ id: printJobs.id });
+      const planned: Record<string, number> = {};
+      const oldPlanned = (job.recipeOverrides?.plannedSplit ?? {}) as Record<string, number>;
+      for (const f of filaments) {
+        const [line] = await tx
+          .insert(printJobFilaments)
+          .values({
+            printJobId: copy!.id,
+            filamentId: f.line.filamentId,
+            gramsUsed: f.line.gramsUsed,
+            gramsSource: f.line.gramsSource,
+            weighedGrams: f.line.weighedGrams,
+            costPerGramUsd: f.line.costPerGramUsd,
+          })
+          .returning({ id: printJobFilaments.id });
+        if (oldPlanned[String(f.line.id)] != null) planned[String(line!.id)] = oldPlanned[String(f.line.id)]!;
+        if (f.line.gramsUsed > 0) {
+          await recordMovement(tx, {
+            stockItemId: f.line.filamentId,
+            amount: -f.line.gramsUsed,
+            reason: "print",
+            movedAt: finishedAt,
+            printJobId: copy!.id,
+            printJobFilamentId: line!.id,
+          });
+          touched.add(f.line.filamentId);
+        }
+      }
+      if (Object.keys(planned).length)
+        await tx
+          .update(printJobs)
+          .set({ recipeOverrides: { ...base, plannedSplit: planned } })
+          .where(eq(printJobs.id, copy!.id));
+      for (const i of items) {
+        const [line] = await tx
+          .insert(printJobItems)
+          .values({
+            printJobId: copy!.id,
+            productId: i.line.productId,
+            qtyPlanned: i.line.qtyPlanned,
+            qtyGood: i.line.qtyGood,
+            gramsPerPiece: i.line.gramsPerPiece,
+            gramsShare: i.line.gramsShare,
+            costShareUsd: i.line.costShareUsd,
+            unitCostUsd: i.line.unitCostUsd,
+            wasteCostUsd: i.line.wasteCostUsd,
+            labourMinutesPerUnit: i.line.labourMinutesPerUnit,
+          })
+          .returning({ id: printJobItems.id });
+        if ((i.line.qtyGood ?? 0) > 0 && i.line.unitCostUsd != null) {
+          const stockItemId = await productStockItem(tx, i.line.productId);
+          await recordMovement(tx, {
+            stockItemId,
+            amount: i.line.qtyGood!,
+            reason: "print",
+            movedAt: finishedAt,
+            printJobId: copy!.id,
+            printJobItemId: line!.id,
+            unitCostUsd: i.line.unitCostUsd,
+            labourMinutesPerUnit: i.line.labourMinutesPerUnit,
+          });
+          touched.add(stockItemId);
+        }
+      }
+      ids.push(copy!.id);
+    }
+    // Copies are dated before today's later movements: put every average back in time order.
+    for (const id of touched) await replayAverages(tx, id);
+    for (const productId of new Set(job.items.map((l) => l.line.productId))) await allocate(tx, productId);
+    return ids;
+  });
 }
 
 /**
