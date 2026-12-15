@@ -50,23 +50,22 @@ const pieces = (j: JobRow) => (j.status === "printing" ? `${j.planned}` : `${j.g
 const cost = (j: JobRow) => (j.jobCostUsd == null ? "—" : formatMoney(j.jobCostUsd, "USD"));
 const status = (j: JobRow) => <Badge tone={STATUS[j.status].tone}>{STATUS[j.status].label}</Badge>;
 
-/** Finished prints open in Edit; a running one opens Finish. */
+/** Finished prints open in Edit, or start a new print filled in from them; a running one opens Finish. */
+const linkClass = "inline-flex min-h-6 min-w-6 items-center font-medium whitespace-nowrap text-action hover:underline";
 const action = (j: JobRow) =>
   j.status === "printing" ? (
-    <Link
-      href={`/print/${j.id}`}
-      className="inline-flex min-h-6 min-w-6 items-center font-medium text-action hover:underline"
-    >
+    <Link href={`/print/${j.id}`} className={linkClass}>
       Finish
     </Link>
   ) : (
-    <Link
-      href={`/print/${j.id}?edit=1`}
-      aria-label={`Edit print #${j.id}`}
-      className="inline-flex min-h-6 min-w-6 items-center font-medium text-action hover:underline"
-    >
-      Edit
-    </Link>
+    <span className="flex items-center gap-3">
+      <Link href={`/print/${j.id}?edit=1`} aria-label={`Edit print #${j.id}`} className={linkClass}>
+        Edit
+      </Link>
+      <Link href={`/print?again=${j.id}`} aria-label={`Print #${j.id} again`} className={linkClass}>
+        Print again
+      </Link>
+    </span>
   );
 
 const columns: Column<JobRow>[] = [

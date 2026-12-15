@@ -33,7 +33,7 @@ import {
   saveImport,
   splitOf,
 } from "@/server/recipes/service";
-import { gramsByFilament } from "@/lib/filament-split";
+import { gramsByFilament, printAgainPlan } from "@/lib/filament-split";
 import { computeFinish, type FinishResult, type JobForFinish } from "./compute";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -425,6 +425,8 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
           gramsOverride: r.gramsOverride,
           wasteAllowancePctOverride: r.wasteAllowancePctOverride,
           labourMinutes: r.labourMinutes,
+          // Filament per part as started, so "Print again" can fill it in (Dec 15).
+          parts: input.parts?.length ? input.parts.map((p) => ({ filamentId: p.filamentId, grams: p.grams })) : null,
         },
       })
       .returning({ id: printJobs.id })
@@ -502,6 +504,46 @@ export async function getJob(db: Db | Tx, id: number) {
   ]);
   return { ...row.job, recipe: row.recipe, machine: row.machine, items, filaments };
 }
+
+/**
+ * "Print again" (Joe, Dec 15): what Start fills in from an old job. A reprint is always a new job
+ * on the recipe's current version; the old job, its cost and history are never touched.
+ */
+export async function printAgain(db: Db, jobId: number) {
+  const job = await getJob(db, jobId);
+  if (!job) return null;
+  const [current] = await db
+    .select()
+    .from(recipes)
+    .where(
+      and(eq(recipes.recipeGroup, job.recipe.recipeGroup), eq(recipes.isCurrent, true), isNull(recipes.deletedAt)),
+    );
+  const forFinish = jobForFinish(job);
+  const stored = job.recipeOverrides?.parts;
+  const plan = current
+    ? printAgainPlan({
+        sameVersion: current.id === job.recipe.id,
+        split: splitOf(current),
+        jobParts: Array.isArray(stored) ? (stored as { filamentId: number; grams: number }[]) : null,
+        jobLines: job.filaments.map((f) => ({
+          filamentId: f.line.filamentId,
+          grams: forFinish.filaments.find((x) => x.id === f.line.id)?.plannedGrams ?? f.line.gramsUsed,
+        })),
+      })
+    : null;
+  return {
+    jobId: job.id,
+    machineId: job.machineId,
+    recipeName: job.recipe.name,
+    oldVersion: job.recipe.version,
+    recipeId: current?.id ?? null,
+    version: current?.version ?? null,
+    parts: plan?.parts ?? null,
+    filamentId: plan?.filamentId ?? null,
+  };
+}
+
+export type PrintAgain = NonNullable<Awaited<ReturnType<typeof printAgain>>>;
 
 export type Job = NonNullable<Awaited<ReturnType<typeof getJob>>>;
 

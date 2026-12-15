@@ -211,11 +211,15 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
         description={`${recipe} · ${job.machine.name} · ${when(job.startedAt)} → ${time(job.finishedAt!)}`}
         action={
           editing ? undefined : (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {del}
               <Link href={`/print/${id}?edit=1`} className={buttonClass("secondary")}>
                 <Icon name="edit" size={15} />
                 Edit
+              </Link>
+              <Link href={`/print?again=${id}`} className={buttonClass("primary")}>
+                <Icon name="plus" size={15} />
+                Print again
               </Link>
             </div>
           )

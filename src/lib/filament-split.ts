@@ -66,3 +66,48 @@ export function describeSplit(v: unknown): string | null {
     )
     .join(" + ");
 }
+
+/**
+ * Pure: what "Print again" fills in on Start (Dec 15). A reprint is a new job; this only picks the
+ * old job's filaments (and its grams per part, when it printed the same recipe version).
+ * Returns `parts` when Start shows a filament per part, else the one `filamentId` to pick.
+ */
+export function printAgainPlan(input: {
+  /** The old job printed the version that is current now. */
+  sameVersion: boolean;
+  /** The current version's filament per part. */
+  split: FilamentSplitLine[];
+  /** Filament per part as sent at the old job's Start (kept since Dec 15; null before). */
+  jobParts: { filamentId: number; grams: number }[] | null;
+  /** The old job's filament lines, in order, with their planned grams. */
+  jobLines: { filamentId: number; grams: number }[];
+}): { parts: FilamentSplitLine[] | null; filamentId: number | null } {
+  const { sameVersion, split, jobParts, jobLines } = input;
+  if (sameVersion && jobParts && jobParts.length > 1)
+    return {
+      parts: jobParts.map((p, i) => ({
+        grams: p.grams,
+        filamentId: p.filamentId,
+        fromZ: jobParts.length === split.length ? (split[i]?.fromZ ?? null) : null,
+      })),
+      filamentId: null,
+    };
+  // Before Dec 4 a second colour was added by hand: the job's own lines are the parts.
+  if (sameVersion && !jobParts && jobLines.length > 1 && split.length <= 1)
+    return {
+      parts: jobLines.map((l) => ({ grams: l.grams, filamentId: l.filamentId, fromZ: null })),
+      filamentId: null,
+    };
+  if (split.length > 1) {
+    const only = new Set(jobLines.map((l) => l.filamentId)).size === 1 ? jobLines[0]!.filamentId : null;
+    return {
+      parts: split.map((l, i) => ({
+        ...l,
+        filamentId:
+          l.filamentId ?? (jobParts?.length === split.length ? jobParts[i]!.filamentId : null) ?? only ?? null,
+      })),
+      filamentId: null,
+    };
+  }
+  return { parts: null, filamentId: jobParts?.[0]?.filamentId ?? jobLines[0]?.filamentId ?? null };
+}
