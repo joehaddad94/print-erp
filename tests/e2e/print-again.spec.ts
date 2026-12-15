@@ -179,3 +179,44 @@ test("PA-02 a print of an older version is printed again on the current version,
   await checkPage(page);
   await shot(page, "start_again-newer");
 });
+
+test("PA-03 Log again ×3 saves three finished copies in one go", async ({ page }) => {
+  const s = await printedBlade(`pa03-${test.info().project.name}`);
+  await page.goto(`/print/${s.jobId}`);
+  await page.getByRole("button", { name: "Log again" }).click();
+  const dialog = page.getByRole("dialog", { name: `Log print #${s.jobId} again` });
+  await dialog.getByLabel("How many more times").fill("3");
+  await checkPage(page);
+  await shot(page, "log_again-dialog");
+  await dialog.getByRole("button", { name: "Log them" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Logged 3 more prints" })).toBeVisible();
+  await shot(page, "log_again-done");
+  const jobs = await withDb((db) => db.select().from(printJobs).where(eq(printJobs.machineId, s.printer.id)));
+  expect(jobs).toHaveLength(4);
+  expect(jobs.every((j) => j.finishedAt != null && j.jobCostUsd === 2.5)).toBe(true);
+});
+
+test("PA-04 Start with 2 plates; Finish logs both when they're already printed", async ({ page }) => {
+  const s = await racketSetup(`pa04-${test.info().project.name}`);
+  await page.goto(`/print?recipe=${s.recipeId}`);
+  await page.getByRole("radio", { name: new RegExp(`^${s.printer.name}`) }).check();
+  const parts = page.getByRole("group", { name: "Filament per colour" });
+  await parts.getByLabel("Filament of part 1").selectOption(String(s.black.id));
+  await parts.getByLabel("Filament of part 2").selectOption(String(s.wood.id));
+  await parts.getByLabel("Filament of part 3").selectOption(String(s.red.id));
+  await page.getByLabel("Plates").fill("2");
+  await checkPage(page);
+  await shot(page, "start_plates");
+  await page.getByRole("button", { name: "Start print" }).click();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  const [job] = await withDb((db) => db.select().from(printJobs).where(eq(printJobs.machineId, s.printer.id)));
+  await page.goto(`/print/${job!.id}`);
+  await page.getByLabel("All 2 plates are printed. Log the other 1 the same way.").check();
+  await checkPage(page);
+  await shot(page, "finish_all-plates");
+  await page.getByRole("button", { name: "Finish print" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(s.name);
+  const jobs = await withDb((db) => db.select().from(printJobs).where(eq(printJobs.machineId, s.printer.id)));
+  expect(jobs).toHaveLength(2);
+  expect(jobs.every((j) => j.finishedAt != null)).toBe(true);
+});

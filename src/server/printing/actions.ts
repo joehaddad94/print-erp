@@ -11,7 +11,10 @@ import { ImportError } from "@/server/recipes/service";
 import {
   deleteJob,
   editFinishedJob,
+  finishAll,
   finishJob,
+  logCopies,
+  MAX_COPIES,
   PrintError,
   startJob,
   startJobFromFile,
@@ -52,6 +55,12 @@ const startFields = z.object({
   secondFilamentId: f.optionalId(),
   firstFilamentGrams: f.optionalNumber("the first filament's grams", { positive: true }),
   parts: partsField,
+  plates: f
+    .optionalNumber("how many plates", { min: 1 })
+    .refine((n) => n == null || (Number.isInteger(n) && n <= MAX_COPIES + 1), {
+      message: `Plates must be a whole number from 1 to ${MAX_COPIES + 1}`,
+    }),
+  againOf: f.optionalId(),
 });
 
 /** One filament picked, or a filament list; the first part's filament stands for the job. */
@@ -149,7 +158,9 @@ export async function finishPrintAction(id: number, _prev: FormState, fd: FormDa
   const p = parseFinish(values);
   if (!p.ok) return p.state;
   try {
-    await finishJob(db(), id, p.data);
+    // "All plates are printed" (Dec 15): the plates left from Start are logged with it.
+    if (values.allPlates === "on") await finishAll(db(), id, p.data);
+    else await finishJob(db(), id, p.data);
   } catch (e) {
     return failure(values, e instanceof PrintError ? e.message : "Couldn't save. Nothing was recorded. Try again.");
   }
@@ -169,6 +180,23 @@ export async function editPrintAction(id: number, _prev: FormState, fd: FormData
   }
   refresh();
   redirect(`/print/${id}`);
+}
+
+/** "Log again ×N" (Dec 15): N finished copies of a finished print, from the dialog's one field. */
+export async function logAgainAction(id: number, _prev: FormState, fd: FormData): Promise<FormState> {
+  await requireUser();
+  const values = formValues(fd);
+  const text = (values.copies ?? "").trim();
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_COPIES)
+    return { fieldErrors: { copies: `Enter a whole number from 1 to ${MAX_COPIES}` }, values, version: Date.now() };
+  try {
+    await logCopies(db(), id, n);
+  } catch (e) {
+    return failure(values, e instanceof PrintError ? e.message : "Couldn't save. Nothing was recorded. Try again.");
+  }
+  refresh();
+  redirect(`/prints?logged=${n}`);
 }
 
 /** Delete a print (restorable from Change history). */

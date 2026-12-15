@@ -118,6 +118,12 @@ export default async function PrintsPage({ searchParams }: PageProps<"/prints">)
           </Link>
         }
       />
+      {typeof sp.logged === "string" && /^\d+$/.test(sp.logged) ? (
+        <p role="status" className="rounded-md bg-success-bg px-3 py-2 text-sm text-success">
+          Logged {sp.logged} more print{sp.logged === "1" ? "" : "s"}. Stock and costs are updated; each one can be
+          edited on its own.
+        </p>
+      ) : null}
       {sp.deleted === "1" ? (
         <p role="status" className="rounded-md bg-success-bg px-3 py-2 text-sm text-success">
           Print deleted. Change history keeps a copy you can restore.
