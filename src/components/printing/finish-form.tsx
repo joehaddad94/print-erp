@@ -3,6 +3,7 @@
 import { useActionState, useId, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { Icon } from "@/components/shell/icons";
+import { CheckboxField } from "@/components/form/checkbox-field";
 import { Badge, Button, Callout, Card, Field, FormBar, Input, Panel, buttonClass } from "@/components/ui";
 import { AffixInput } from "@/components/ui/field";
 import { Segmented } from "@/components/ui/segmented";
@@ -266,15 +267,11 @@ export function FinishForm({
                   />
                 </Field>
               </div>
-              <label className="flex min-h-control items-center gap-3 text-md">
-                <input
-                  type="checkbox"
-                  name="powerCut"
-                  defaultChecked={v("powerCut", defaults.powerCut ? "on" : "") === "on"}
-                  className="size-control shrink-0 accent-action"
-                />
-                Power cut during the print
-              </label>
+              <CheckboxField
+                name="powerCut"
+                label="Power cut during the print"
+                defaultChecked={v("powerCut", defaults.powerCut ? "on" : "") === "on"}
+              />
               <Field id={fid("failureReason")} label="What went wrong" optional>
                 <Input
                   id={fid("failureReason")}
@@ -400,15 +397,11 @@ export function FinishForm({
             <h2 className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
               {platesLeft} more plate{platesLeft === 1 ? "" : "s"} planned
             </h2>
-            <label className="flex min-h-control items-center gap-3 text-md">
-              <input
-                type="checkbox"
-                name="allPlates"
-                defaultChecked={v("allPlates", "") === "on"}
-                className="size-control shrink-0 accent-action"
-              />
-              All {platesLeft + 1} plates are printed. Log the other {platesLeft} the same way.
-            </label>
+            <CheckboxField
+              name="allPlates"
+              label={`All ${platesLeft + 1} plates are printed. Log the other ${platesLeft} the same way.`}
+              defaultChecked={v("allPlates", "") === "on"}
+            />
             <p className="text-xs text-ink-muted">
               Leave it off to start the next plate after this one. Each plate becomes its own print you can edit.
             </p>
