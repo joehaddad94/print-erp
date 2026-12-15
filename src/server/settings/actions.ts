@@ -12,7 +12,6 @@ const schema = z.object({
   electricity_kwh_price: f.optionalNumber("the electricity price", { positive: true }),
   usd_lbp_rate: f.optionalNumber("the LBP rate", { positive: true }),
   failure_allowance_pct: f.number("the failure allowance", { min: 0, max: 99 }),
-  failure_actual_after_prints: f.number("the number of prints", { min: 1 }),
 });
 
 export async function saveSettingsAction(_prev: FormState, fd: FormData): Promise<FormState> {
@@ -39,7 +38,6 @@ const fieldSchemas = {
   electricity_kwh_price: f.number("the electricity price", { positive: true }),
   usd_lbp_rate: f.number("the LBP rate", { positive: true }),
   failure_allowance_pct: f.number("the failure allowance", { min: 0, max: 99 }),
-  failure_actual_after_prints: f.number("the number of prints", { min: 1 }),
   default_currency: z.enum(["USD", "LBP"], { error: "Pick USD or LBP" }),
   phone_country: z.enum(["LB"], { error: "Only Lebanon +961 for now" }),
   low_filament_g: f.number("the grams", { min: 0 }),

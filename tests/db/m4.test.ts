@@ -178,7 +178,7 @@ describe("J-03 busy printer (D34)", () => {
 });
 
 describe("J-04/J-05/J-06 croix partial success", () => {
-  it("J-04 actual method after 20 prints: 3 of 4 good → +3 at 0.10380, waste 0.07785", async () => {
+  it("J-04 still the allowance after 20 prints (Dec 15): 3 of 4 good → +3 at 0.08846, waste 0.07785", async () => {
     const r = await recipe("Croix", 8.47, ["1", "2", "3", "4"], 4094);
     for (let k = 0; k < 20; k++) {
       const id = await startJob(db, {
@@ -199,11 +199,11 @@ describe("J-04/J-05/J-06 croix partial success", () => {
       firstFilamentGrams: null,
     });
     const job = (await getJob(db, id))!;
-    expect(job.failureMethod).toBe("actual");
+    expect(job.failureMethod).toBe("allowance");
     await finishJob(db, id, finishInput(job, { hours: 4094.37 / 3600, good: { [job.items[0]!.line.id]: 3 } }));
     const done = (await getJob(db, id))!;
     close(done.jobCostUsd, 0.31139);
-    close(done.items[0]!.line.unitCostUsd, 0.1038);
+    close(done.items[0]!.line.unitCostUsd, 0.31139 / (4 * 0.88));
     close(done.wasteCostUsd, 0.07785);
     expect(done.items[0]!.line.qtyFailed).toBe(1);
     expect((await onHand(db, (await productStock("Croix")).id)) - before).toBe(3);

@@ -267,10 +267,10 @@ export default async function CostsPage() {
           <Step
             n={5}
             title="Cost per good piece"
-            why="Failed pieces are paid for by the good ones. How depends on how many prints you have logged."
+            why="Failed pieces are paid for by the good ones: every print carries the failure allowance, so you don't have to log each failure."
             where={
               <>
-                <b className="font-medium text-ink-soft">Settings</b> (allowance %, and after how many prints to switch)
+                <b className="font-medium text-ink-soft">Settings</b> (failure allowance %)
               </>
             }
           >
@@ -278,11 +278,7 @@ export default async function CostsPage() {
               <Mode
                 on={j.method === "allowance"}
                 title="Allowance"
-                badge={
-                  j.method === "allowance"
-                    ? `In use · ${Math.min(w.finishedPrints, w.settings.actualAfter)} of ${w.settings.actualAfter} prints`
-                    : `Until print ${w.settings.actualAfter}`
-                }
+                badge={j.method === "allowance" ? "In use" : "Every new print"}
               >
                 <Eq label="Allowance method">
                   <T label={`${j.first.name} (${j.first.planned})`} value={usd(j.first.share)} kind="calc" />
@@ -297,14 +293,14 @@ export default async function CostsPage() {
                   <R label="Per piece" value={usd(j.first.share / (j.first.planned * (1 - j.allowancePct / 100)))} />
                 </Eq>
                 <Note>
-                  Too few prints to know your real failure rate, so every piece carries a {pct(j.allowancePct)} cushion,
-                  even on a perfect print.
+                  Failures aren&apos;t all logged, so every piece carries a {pct(j.allowancePct)} cushion, even on a
+                  perfect print.
                 </Note>
               </Mode>
               <Mode
                 on={j.method === "actual"}
                 title="Actual"
-                badge={j.method === "actual" ? "In use" : `From print ${w.settings.actualAfter + 1}`}
+                badge={j.method === "actual" ? "This older print" : "Older prints only"}
               >
                 <Eq label="Actual method">
                   <T label={`${j.first.name} (${j.first.planned})`} value={usd(j.first.share)} kind="calc" />

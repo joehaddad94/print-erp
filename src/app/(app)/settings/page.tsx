@@ -12,8 +12,7 @@ import { SETTING_KEYS, appDefaults, currentSettings, settingHistory, type Settin
 const COSTS: Record<SettingKey, { label: string; note: string; prefix?: string; suffix?: string }> = {
   electricity_kwh_price: { label: "Electricity per kWh", note: "EDL and generator averaged", prefix: "$" },
   usd_lbp_rate: { label: "LBP per USD", note: "Pre-fills the rate on LBP entries" },
-  failure_allowance_pct: { label: "Failure allowance", note: "Used until enough prints are logged", suffix: "%" },
-  failure_actual_after_prints: { label: "Use real failures after", note: "Prints logged", suffix: " prints" },
+  failure_allowance_pct: { label: "Failure allowance", note: "Added to every print", suffix: "%" },
 };
 const day = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Beirut" });
 

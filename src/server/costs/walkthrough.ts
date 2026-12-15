@@ -99,7 +99,6 @@ export async function costWalkthrough(db: Db) {
   const settings = {
     kwh: num(s.electricity_kwh_price),
     allowancePct: num(s.failure_allowance_pct) ?? 12,
-    actualAfter: num(s.failure_actual_after_prints) ?? 20,
   };
   const [finished] = await db
     .select({ n: count() })

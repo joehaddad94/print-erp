@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   costShares,
-  failureMethod,
+  NEW_PRINT_FAILURE_METHOD,
   gramsUsed,
   jobCost,
   machineCostPerHour,
@@ -80,10 +80,8 @@ describe("worked examples", () => {
     close(a!, 0.8);
     close(b!, 0.2);
   });
-  it("C-09 method switches at the 20th print", () => {
-    expect(failureMethod(19)).toBe("allowance");
-    expect(failureMethod(20)).toBe("actual");
-    expect(failureMethod(5, 5)).toBe("actual");
+  it("C-09 new prints always use the allowance (Joe, Dec 15: no switch at 20 prints)", () => {
+    expect(NEW_PRINT_FAILURE_METHOD).toBe("allowance");
   });
   it("C-10 recipe override 20% divides by 0.80", () => {
     expect(unitCost({ share: 0.8, planned: 1, good: 1, method: "allowance", allowancePct: 20 })).toBeCloseTo(1, 9);

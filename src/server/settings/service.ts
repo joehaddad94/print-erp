@@ -16,11 +16,10 @@ export const SETTING_KEYS = {
   usd_lbp_rate: { label: "LBP per USD", hint: "Pre-fills the rate on LBP entries.", min: 1 },
   failure_allowance_pct: {
     label: "Failure allowance (%)",
-    hint: "Used until enough prints are logged (D11).",
+    hint: "Added to every print (D11, Dec 15).",
     min: 0,
     max: 99,
   },
-  failure_actual_after_prints: { label: "Use actual failures after (prints)", hint: "Default 20.", min: 1 },
 } as const;
 
 export type SettingKey = keyof typeof SETTING_KEYS;
