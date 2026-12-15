@@ -62,7 +62,7 @@ const action = (j: JobRow) =>
       <Link href={`/print/${j.id}?edit=1`} aria-label={`Edit print #${j.id}`} className={linkClass}>
         Edit
       </Link>
-      <Link href={`/print?again=${j.id}`} aria-label={`Print #${j.id} again`} className={linkClass}>
+      <Link href={`/print?again=${j.id}`} aria-label={`Print again #${j.id}`} className={linkClass}>
         Print again
       </Link>
     </span>
