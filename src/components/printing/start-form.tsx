@@ -18,7 +18,7 @@ import { printerModelsMatch, SUPPORTED_SLICERS, type ParsedGcode } from "@/lib/g
 import { formatMoney } from "@/lib/money";
 import { startPrintAction } from "@/server/printing/actions";
 import type { FormState } from "@/server/form";
-import type { startOptions } from "@/server/printing/service";
+import type { PrintAgain, startOptions } from "@/server/printing/service";
 import type { BlobUploadFlavor, StorageMode } from "@/server/storage";
 
 type Options = Awaited<ReturnType<typeof startOptions>>;
@@ -78,24 +78,36 @@ export function StartForm({
   options,
   file: fileOpts,
   initialRecipeId,
+  again,
 }: {
   options: Options;
   file: FileOptions;
   /** "Print more" on a product or recipe page opens Start with that recipe picked. */
   initialRecipeId?: string;
+  /** "Print again" on a past print (Dec 15): printer and filaments filled in from that job. */
+  again?: PrintAgain;
 }) {
   const free = options.printers.filter((p) => !p.busy);
+  const againPrinter = again ? free.find((p) => p.id === again.machineId) : undefined;
+  const againFilament =
+    again?.filamentId != null ? options.filaments.find((f) => f.id === again.filamentId) : undefined;
   const fileId = useId();
   const groups = groupsOf(options.recipes);
   const picked =
     initialRecipeId && options.recipes.some((r) => String(r.id) === initialRecipeId) ? initialRecipeId : "";
   const [source, setSource] = useState<"recipe" | "file">(picked || !fileOpts.available ? "recipe" : "file");
   const [recipeId, setRecipeId] = useState(picked);
-  const [printerId, setPrinterId] = useState(free.length === 1 ? String(free[0]!.id) : "");
+  const [printerId, setPrinterId] = useState(
+    againPrinter ? String(againPrinter.id) : free.length === 1 ? String(free[0]!.id) : "",
+  );
   /** undefined = picked for you from the recipe's material; "" = cleared by you. */
-  const [filamentId, setFilamentId] = useState<string | undefined>(undefined);
+  const [filamentId, setFilamentId] = useState<string | undefined>(
+    againFilament && againFilament.onHand > 0 ? String(againFilament.id) : undefined,
+  );
   /** Filament per part as edited here, for the recipe or file it was edited for (Dec 4). */
-  const [edited, setEdited] = useState<{ key: string; rows: PartRow[] } | null>(null);
+  const [edited, setEdited] = useState<{ key: string; rows: PartRow[] } | null>(
+    again?.parts && picked ? { key: `recipe:${picked}`, rows: rowsOf(again.parts) } : null,
+  );
   const imp = useGcodeImport({
     tolerance: fileOpts.tolerance,
     onParsed: (p) => suggestGroup(groups, p),
@@ -311,6 +323,9 @@ export function StartForm({
           defaults={{ machineId: printerId, filamentId: autoFilament }}
           aside={costPanel}
         >
+          {again ? (
+            <AgainNote again={again} picked={!!picked} printerFree={!!againPrinter} filament={againFilament} />
+          ) : null}
           <Card className="flex flex-col gap-4">
             <Segmented
               name={`${fileId}-source`}
@@ -525,6 +540,57 @@ export function StartForm({
         </ActionForm>
       )}
     </div>
+  );
+}
+
+/** What "Print again" carried over, and anything it could not (Dec 15). */
+function AgainNote({
+  again,
+  picked,
+  printerFree,
+  filament,
+}: {
+  again: PrintAgain;
+  picked: boolean;
+  printerFree: boolean;
+  filament?: { name: string; onHand: number };
+}) {
+  if (!picked)
+    return (
+      <Callout tone="danger" title={`Print #${again.jobId} can't be printed again as it was`}>
+        {again.recipeId == null
+          ? `${again.recipeName} was deleted. Restore it in Change history, or choose another recipe below.`
+          : `A product on ${again.recipeName} was deleted. Restore it in Change history, or choose another recipe below.`}
+      </Callout>
+    );
+  const notes: ReactNode[] = [];
+  if (again.version !== again.oldVersion)
+    notes.push(
+      <>
+        Print #{again.jobId} used v{again.oldVersion}. This uses{" "}
+        <Link
+          className="inline-flex min-h-control items-center font-semibold underline"
+          href={`/recipes/${again.recipeId}`}
+        >
+          the current version, v{again.version}
+        </Link>
+        , so grams and time come from it.
+      </>,
+    );
+  if (!printerFree) notes.push("Its printer is busy or no longer active. Choose another printer.");
+  if (filament && filament.onHand <= 0) notes.push(`${filament.name} is out of stock. Choose another filament.`);
+  return (
+    <Callout tone={notes.length ? "warning" : "info"} title={`Filled in from print #${again.jobId}`}>
+      {notes.length ? (
+        <ul className="flex flex-col gap-1">
+          {notes.map((n, i) => (
+            <li key={i}>{n}</li>
+          ))}
+        </ul>
+      ) : (
+        "Same recipe, printer and filament. Change anything before you start."
+      )}
+    </Callout>
   );
 }
 
