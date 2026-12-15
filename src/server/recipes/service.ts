@@ -7,6 +7,7 @@ import { GcodeFormatError, gramsMatch, parseGcodeFile, type ColourPart, type Par
 import { updateLogged, type Tx } from "@/server/edits/engine";
 import { currentSettings } from "@/server/settings/service";
 import { isOwnStorageUrl, putFile, readStoredFile, sha256Hex } from "@/server/storage";
+import { ProductKindError, setProductKind } from "@/server/products/service";
 import type { ImportInput, OverridesInput } from "./schema";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -55,9 +56,13 @@ function fmt(n: number) {
  * one transaction. A new file for an existing recipe becomes version N+1 and the current one;
  * old versions are never changed (D9, D15).
  */
-export async function importRecipe(db: Db, input: ImportInput): Promise<{ id: number; version: number }> {
+export async function importRecipe(
+  db: Db,
+  input: ImportInput,
+  userId?: number,
+): Promise<{ id: number; version: number }> {
   const prepared = await prepareImport(db, input);
-  return db.transaction((tx) => saveImport(tx, prepared));
+  return db.transaction((tx) => saveImport(tx, prepared, userId));
 }
 
 export type PreparedImport = Awaited<ReturnType<typeof prepareImport>>;
@@ -121,6 +126,7 @@ export async function prepareImport(db: Db, input: ImportInput) {
 export async function saveImport(
   tx: Tx,
   { input, bytesLength, sha, parsed, estimatedValues, thumbnailBlobUrl }: PreparedImport,
+  userId?: number,
 ): Promise<{ id: number; version: number }> {
   {
     // The same file may have been saved since prepareImport looked (two taps, two tabs).
@@ -144,19 +150,28 @@ export async function saveImport(
     }
 
     const productIds: number[] = [];
-    for (const item of input.items) {
+    for (const [i, item] of input.items.entries()) {
       if (item.productId != null) {
         const [live] = await tx
           .select({ id: products.id })
           .from(products)
           .where(and(eq(products.id, item.productId), isNull(products.deletedAt)));
         if (!live) throw new ImportError("One of the products was deleted. Pick another.", "items");
+        // Dec 15: product or part is the item's own type; changing it here changes it everywhere.
+        if (item.kind) {
+          try {
+            await setProductKind(tx, item.productId, item.kind, userId);
+          } catch (e) {
+            if (e instanceof ProductKindError) throw new ImportError(e.message, `items.${i}.kind`);
+            throw e;
+          }
+        }
         productIds.push(item.productId);
         continue;
       }
       const [p] = await tx
         .insert(products)
-        .values({ name: item.newProductName!, kind: item.newProductKind })
+        .values({ name: item.newProductName!, kind: item.kind ?? item.newProductKind })
         .returning({ id: products.id });
       productIds.push(p!.id);
     }

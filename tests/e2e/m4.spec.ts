@@ -1,6 +1,6 @@
 import { expect, test } from "./test";
 import { eq } from "drizzle-orm";
-import { printJobs, recipeItems, recipes } from "@/db/schema";
+import { printJobs, products, recipeItems, recipes } from "@/db/schema";
 import { finishJob, getJob, startJob } from "@/server/printing/service";
 import { withDb } from "./db";
 import { checkPage, costPanel, fillStart, login, pickIn, runningPrint } from "./helpers";
@@ -319,4 +319,52 @@ test("Change a print's product and delete a print (Dec 3)", async ({ page }, inf
   await expect(page.getByRole("status")).toContainText("Print deleted");
   const [row] = await withDb((db) => db.select().from(printJobs).where(eq(printJobs.id, id)));
   expect(row!.deletedAt).not.toBeNull();
+});
+
+test("S-04 Product or part on the plate: chosen at Start, kept on the item, pre-filled next time (Joe, Dec 15)", async ({
+  page,
+}, info) => {
+  const s = await setup(`s04-${info.project.name}`);
+  const tag = `s04-${info.project.name}-${Date.now()}`;
+  const file = {
+    name: `tray-${tag}.gcode`,
+    mimeType: "text/x-gcode",
+    buffer: Buffer.from(syntheticGcode({ objects: [{ name: `tray-${tag}.stl`, ids: ["1"] }], totalGrams: 20 })),
+  };
+  await page.goto("/print");
+  await page.getByRole("radio", { name: "G-code file" }).check();
+  await page.locator('input[type="file"]').setInputFiles(file);
+  const type = page.getByRole("group", { name: "Type" });
+  await expect(type.getByRole("radio", { name: "Product" })).toBeChecked();
+  await type.getByRole("radio", { name: "Part" }).check();
+  await expect(page.getByLabel("New part name")).toHaveValue(`tray-${tag}`);
+  await expect(page.getByText("Not sold. Goes to Parts in stock, for Assemble.")).toBeVisible();
+  await fillStart(page, { printer: s.printer });
+  await pickIn(page, "Filament", s.filament);
+  await checkPage(page);
+  await page.screenshot({ path: `test-results/kind-${info.project.name}-start_file.png`, fullPage: true });
+  await page.getByRole("button", { name: "Save recipe and start print" }).click();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  const [p] = await withDb((db) =>
+    db
+      .select()
+      .from(products)
+      .where(eq(products.name, `tray-${tag}`)),
+  );
+  expect(p!.kind).toBe("part");
+
+  // Next time, from the saved recipe: the type comes from the item; changing it says it's everywhere.
+  const [r] = await withDb((db) =>
+    db
+      .select()
+      .from(recipes)
+      .where(eq(recipes.name, `tray-${tag}`)),
+  );
+  await page.goto(`/print?recipe=${r!.id}`);
+  const again = page.getByRole("group", { name: "Type" });
+  await expect(again.getByRole("radio", { name: "Part" })).toBeChecked();
+  await again.getByRole("radio", { name: "Product" }).check();
+  await expect(page.getByText(`Makes tray-${tag} a product everywhere: it can be sold.`)).toBeVisible();
+  await checkPage(page);
+  await page.screenshot({ path: `test-results/kind-${info.project.name}-start_recipe.png`, fullPage: true });
 });

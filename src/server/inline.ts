@@ -5,6 +5,9 @@ export type InlineResult = { ok: true; value?: string } | { ok: false; error: st
 
 const str = (v: unknown) => (v == null ? "" : String(v));
 
+/** A write refused for a reason Joe can act on: its message is shown next to the value. */
+export class InlineRefusal extends Error {}
+
 /**
  * One click-to-edit value on a detail page (InlineEdit, docs/DESIGN-SYSTEM.md §6): the whole record is
  * validated with the same schema as its form, with only `field` changed, then `write` saves it (logged).
@@ -28,8 +31,11 @@ export async function saveInlineField<S extends z.ZodType>(
     };
   try {
     await write(v.data);
-  } catch {
-    return { ok: false, error: "Couldn't save. Nothing was changed. Try again." };
+  } catch (e) {
+    return {
+      ok: false,
+      error: e instanceof InlineRefusal ? e.message : "Couldn't save. Nothing was changed. Try again.",
+    };
   }
   return { ok: true, value: str((v.data as Record<string, unknown>)[field]) };
 }

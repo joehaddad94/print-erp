@@ -5,8 +5,14 @@ import { useId, useState, type ReactNode } from "react";
 import { ActionForm, useFieldState } from "@/components/form/action-form";
 import { NumberField } from "@/components/form/fields";
 import { uploadGcode } from "@/components/recipes/gcode-client";
-import { ImportDetails } from "@/components/recipes/import-details";
-import { num, useGcodeImport, type ProductOption, type RecipeGroup } from "@/components/recipes/use-gcode-import";
+import { ImportDetails, KindNote, KINDS } from "@/components/recipes/import-details";
+import {
+  num,
+  useGcodeImport,
+  type Kind,
+  type ProductOption,
+  type RecipeGroup,
+} from "@/components/recipes/use-gcode-import";
 import { Button, Callout, Card, CostLine, CostTotal, FileDrop, Panel, Segmented } from "@/components/ui";
 import { Icon } from "@/components/shell/icons";
 import { PrinterChoice } from "./printer-choice";
@@ -109,6 +115,8 @@ export function StartForm({
   const [edited, setEdited] = useState<{ key: string; rows: PartRow[] } | null>(
     again?.parts && picked ? { key: `recipe:${picked}`, rows: rowsOf(again.parts) } : null,
   );
+  /** Product or part per item of a saved recipe, as changed here (Dec 15), by product id. */
+  const [kinds, setKinds] = useState<Record<number, Kind>>({});
   const imp = useGcodeImport({
     tolerance: fileOpts.tolerance,
     onParsed: (p) => suggestGroup(groups, p),
@@ -344,33 +352,38 @@ export function StartForm({
             />
 
             {source === "recipe" ? (
-              <WithError name="recipeId">
-                {(recipeError) => (
-                  <SearchPicker
-                    name="recipeId"
-                    defaultId={picked || undefined}
-                    label="Recipe"
-                    placeholder="Search recipes"
-                    hint="Search by recipe, product or material. Recently printed show first."
-                    recentLabel="Recently printed"
-                    items={options.recipes.map((r) => ({
-                      id: String(r.id),
-                      label: `${r.name} · v${r.version}`,
-                      sub: `${r.items.map((i) => `${i.qty} × ${i.name}`).join(", ")} · ${r.material ?? ""} · ${Number(
-                        r.plateGrams.toFixed(1),
-                      )} g · ${formatDuration(r.estimatedSeconds)}`,
-                      keywords: r.material ?? undefined,
-                    }))}
-                    recentIds={options.recentRecipeIds.map(String)}
-                    empty="No recipe matches. Use the G-code file tab to add it."
-                    error={recipeError}
-                    onChange={(id) => {
-                      setRecipeId(id ?? "");
-                      setFilamentId(undefined);
-                    }}
-                  />
-                )}
-              </WithError>
+              <>
+                <WithError name="recipeId">
+                  {(recipeError) => (
+                    <SearchPicker
+                      name="recipeId"
+                      defaultId={picked || undefined}
+                      label="Recipe"
+                      placeholder="Search recipes"
+                      hint="Search by recipe, product or material. Recently printed show first."
+                      recentLabel="Recently printed"
+                      items={options.recipes.map((r) => ({
+                        id: String(r.id),
+                        label: `${r.name} · v${r.version}`,
+                        sub: `${r.items.map((i) => `${i.qty} × ${i.name}`).join(", ")} · ${r.material ?? ""} · ${Number(
+                          r.plateGrams.toFixed(1),
+                        )} g · ${formatDuration(r.estimatedSeconds)}`,
+                        keywords: r.material ?? undefined,
+                      }))}
+                      recentIds={options.recentRecipeIds.map(String)}
+                      empty="No recipe matches. Use the G-code file tab to add it."
+                      error={recipeError}
+                      onChange={(id) => {
+                        setRecipeId(id ?? "");
+                        setFilamentId(undefined);
+                      }}
+                    />
+                  )}
+                </WithError>
+                {savedRecipe ? (
+                  <PlateKinds idPrefix={fileId} items={savedRecipe.items} kinds={kinds} onChange={setKinds} />
+                ) : null}
+              </>
             ) : !fileOpts.available ? (
               <Callout tone="warning" title="File storage isn't connected">
                 Connect a Vercel Blob store to start from a file. Saved recipes still work.
@@ -409,6 +422,7 @@ export function StartForm({
                       </Link>
                       . Start uses it, and no copy is saved.
                     </Callout>
+                    <PlateKinds idPrefix={fileId} items={dupRecipe.items} kinds={kinds} onChange={setKinds} />
                   </>
                 ) : imp.duplicate ? (
                   <Callout tone="danger" title="Older version">
@@ -634,6 +648,50 @@ function MissingList({ missing, printerId }: { missing: MissingInput[]; printerI
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * Product or part for each item of a saved recipe (Dec 15). The type belongs to the item, so it is
+ * pre-filled from it; changing it here changes the item everywhere when the print starts.
+ */
+function PlateKinds({
+  idPrefix,
+  items,
+  kinds,
+  onChange,
+}: {
+  idPrefix: string;
+  items: { productId: number; name: string; qty: number; kind: Kind }[];
+  kinds: Record<number, Kind>;
+  onChange: (k: Record<number, Kind>) => void;
+}) {
+  const seen = new Set<number>();
+  const unique = items.filter((i) => !seen.has(i.productId) && seen.add(i.productId));
+  return (
+    <div className="flex flex-col gap-3 border-t border-border pt-4">
+      <h3 className="text-sm font-semibold text-ink">What&apos;s on the plate</h3>
+      {unique.map((i) => {
+        const kind = kinds[i.productId] ?? i.kind;
+        return (
+          <div key={i.productId} className="grid items-start gap-x-4 gap-y-1.5 sm:grid-cols-2">
+            <p className="min-w-0 pt-1 text-md break-words text-ink sm:pt-7">
+              <span className="tabular-nums">{i.qty} ×</span> {i.name}
+            </p>
+            <div className="flex flex-col gap-1.5">
+              <Segmented
+                name={`kind-${i.productId}`}
+                legend="Type"
+                options={KINDS}
+                value={kind}
+                onChange={(v) => onChange({ ...kinds, [i.productId]: v as Kind })}
+              />
+              <KindNote id={`${idPrefix}-kind-${i.productId}`} kind={kind} changed={kind !== i.kind} name={i.name} />
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

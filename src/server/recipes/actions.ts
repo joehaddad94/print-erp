@@ -18,16 +18,21 @@ export type ImportState = {
 
 /** Step 2 of the import, after the browser uploaded the file (D14). */
 export async function importRecipeAction(payload: unknown): Promise<ImportState> {
-  await requireUser();
+  const user = await requireUser();
   const parsed = importSchema.safeParse(payload);
   if (!parsed.success) return importProblems(parsed.error);
   try {
-    const r = await importRecipe(db(), parsed.data);
+    const r = await importRecipe(db(), parsed.data, user.id);
     revalidatePath("/recipes");
     revalidatePath("/products");
     return { saved: { id: r.id } };
   } catch (e) {
-    if (e instanceof ImportError) return { error: e.message, duplicateOf: e.duplicateOf };
+    if (e instanceof ImportError)
+      return {
+        error: e.message,
+        duplicateOf: e.duplicateOf,
+        ...(e.field?.startsWith("items.") && e.field !== "items" ? { fieldErrors: { [e.field]: e.message } } : {}),
+      };
     return { error: "Couldn't save. Nothing was recorded. Check your connection and try again." };
   }
 }

@@ -10,12 +10,15 @@ import { fillGrams, type GramsRow, num, round, splitEvenly } from "./grams-split
 
 export { num, round };
 
-export type ProductOption = { id: number; label: string };
+export type Kind = "product" | "part";
+export type ProductOption = { id: number; label: string; kind: Kind };
 export type ImportRow = GramsRow & {
   objectName: string | null;
   label: string;
   productId: string;
   newName: string;
+  /** Product or part as chosen on this row (Dec 15); null = the picked item's own type (new: product). */
+  kind: Kind | null;
 };
 export type Duplicate = { id: number; name: string; version: number };
 /** The recipe a file becomes a new version of, with its items for pre-filling products. */
@@ -36,6 +39,7 @@ function rowsFor(parsed: ParsedGcode, previous: RecipeGroup["items"]): ImportRow
       label: o.displayName,
       productId: prev ? String(prev.productId) : "",
       newName: prev ? "" : o.displayName.slice(0, NAME_MAX),
+      kind: null,
       qty: String(o.count),
       grams: "",
       gramsTyped: false,
@@ -142,6 +146,7 @@ export function useGcodeImport({
     label: null,
     productId: "productId",
     newName: "newProductName",
+    kind: "kind",
     qty: "qty",
     grams: "gramsPerPiece",
     gramsTyped: null,
@@ -210,6 +215,7 @@ export function useGcodeImport({
         productId: r.productId ? Number(r.productId) : null,
         newProductName: r.productId ? null : r.newName.trim(),
         newProductKind: "product",
+        ...(r.kind ? { kind: r.kind } : {}),
         objectName: r.objectName,
         qty: num(r.qty),
         gramsPerPiece: num(r.grams),
