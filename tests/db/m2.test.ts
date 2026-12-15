@@ -32,7 +32,7 @@ describe("S-01 dated settings", () => {
   });
   it("seed defaults are visible as current settings", async () => {
     await seed(db);
-    expect(await currentSettings(db)).toMatchObject({ failure_allowance_pct: 12, failure_actual_after_prints: 20 });
+    expect(await currentSettings(db)).toMatchObject({ failure_allowance_pct: 12 });
   });
 });
 

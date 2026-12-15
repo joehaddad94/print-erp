@@ -46,10 +46,12 @@ export function costShares(items: { qty: number; gramsPerPiece: number }[], jobC
 
 export type FailureMethod = "allowance" | "actual";
 
-/** D11: the allowance applies until `actualAfter` prints are logged, then actual failed units. */
-export function failureMethod(finishedPrintsBefore: number, actualAfter = 20): FailureMethod {
-  return finishedPrintsBefore >= actualAfter ? "actual" : "allowance";
-}
+/**
+ * Failure cost for new prints and estimates (Joe, Dec 15 2026): always the Settings allowance.
+ * Joe doesn't log every failed print, so switching to "actual" after N prints made clean prints
+ * carry no failure cost at all. "actual" stays only for prints started before this change.
+ */
+export const NEW_PRINT_FAILURE_METHOD: FailureMethod = "allowance";
 
 /**
  * unit cost_i: allowance → share ÷ (q·(1 − a)); actual → share ÷ good.

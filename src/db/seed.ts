@@ -8,7 +8,6 @@ type Db = PostgresJsDatabase<typeof schema>;
 /** Defaults from the spec. No electricity price: Joe enters it in Settings (spec, v0.1 build step 4). */
 export const DEFAULT_SETTINGS: Record<string, unknown> = {
   failure_allowance_pct: 12,
-  failure_actual_after_prints: 20,
   recipe_grams_tolerance: { grams: 2, pct: 2 },
 };
 

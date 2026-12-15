@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, getTableName, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import {
@@ -17,7 +17,7 @@ import {
   stockItems,
   stockMovements,
 } from "@/db/schema";
-import { failureMethod, labourMinutesPerPiece, machineCostPerHour, type MissingInput } from "@/lib/cost";
+import { NEW_PRINT_FAILURE_METHOD, labourMinutesPerPiece, machineCostPerHour, type MissingInput } from "@/lib/cost";
 import { lastEdited, softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
 import { allocate } from "@/server/orders/allocate";
 import { isLow } from "@/lib/filament";
@@ -65,14 +65,10 @@ const num = (v: unknown) => (typeof v === "number" ? v : null);
 /** Today's inputs a job snapshots at Start (rule 4). */
 async function liveInputs(db: Db | Tx) {
   const s = await currentSettings(db as Db);
-  const [finished] = await db
-    .select({ n: count() })
-    .from(printJobs)
-    .where(and(isNotNull(printJobs.finishedAt), isNull(printJobs.deletedAt)));
   return {
     kwhPriceUsd: num(s.electricity_kwh_price),
     allowancePct: num(s.failure_allowance_pct) ?? 12,
-    method: failureMethod(finished?.n ?? 0, num(s.failure_actual_after_prints) ?? 20),
+    method: NEW_PRINT_FAILURE_METHOD,
   };
 }
 
