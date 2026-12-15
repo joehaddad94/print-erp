@@ -17,6 +17,7 @@ import {
   stockItems,
 } from "@/db/schema";
 import { lastEdited, softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
+import { InlineRefusal } from "@/server/inline";
 import type { ProductInput } from "./schema";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -71,7 +72,100 @@ export async function createProduct(db: Db, i: ProductInput) {
 }
 
 export async function updateProduct(db: Db, id: number, i: ProductInput, userId?: number) {
-  return db.transaction((tx) => updateLogged(tx, products, id, i, { userId }));
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select({ kind: products.kind }).from(products).where(eq(products.id, id)).for("update");
+    if (before && before.kind !== i.kind) {
+      const why = await kindChangeBlockers(tx, id, i.kind);
+      if (why.length) throw new ProductKindError(why[0]!);
+    }
+    const res = await updateLogged(tx, products, id, i, { userId });
+    if (res.changed.includes("kind")) await syncStockType(tx, id, i.kind, userId);
+    return res;
+  });
+}
+
+type Kind = (typeof products.$inferSelect)["kind"];
+
+/** Product ↔ part refused for a reason Joe can fix (shown on the product page and on Start print). */
+export class ProductKindError extends InlineRefusal {}
+
+/**
+ * Product vs part is a property of the item (Dec 15), so changing it is checked against what
+ * already relies on it: a part can't be on an open order or quote, and can't have its own parts
+ * list; a product can't sit in another product's parts list.
+ */
+export async function kindChangeBlockers(db: Db | Tx, id: number, to: Kind): Promise<string[]> {
+  const [p] = await db.select().from(products).where(eq(products.id, id));
+  if (!p || p.kind === to) return [];
+  const name = productLabel(p);
+  if (to === "part") {
+    const [open, parts] = await Promise.all([
+      db
+        .selectDistinct({ orderId: orders.id, status: orders.status })
+        .from(orderItems)
+        .innerJoin(orders, eq(orders.id, orderItems.orderId))
+        .where(
+          and(
+            eq(orderItems.productId, id),
+            isNull(orderItems.deletedAt),
+            isNull(orders.deletedAt),
+            notInArray(orders.status, ["delivered", "cancelled"]),
+          ),
+        )
+        .orderBy(orders.id),
+      db
+        .select({ id: productParts.id })
+        .from(productParts)
+        .where(and(eq(productParts.productId, id), isNull(productParts.deletedAt))),
+    ]);
+    const out = open.map(
+      (o) =>
+        `${name} is on ${o.status === "quoted" ? "quote" : "order"} #${o.orderId}. A part can't be sold: deliver, cancel or remove that line first.`,
+    );
+    if (parts.length) out.push(`${name} has its own parts list. A part can't: empty that list first.`);
+    return out;
+  }
+  const usedIn = await db
+    .select({ name: products.name, variant: products.variant })
+    .from(productParts)
+    .innerJoin(products, eq(products.id, productParts.productId))
+    .where(and(eq(productParts.partId, id), isNull(productParts.deletedAt), isNull(products.deletedAt)));
+  return usedIn.map((u) => `${name} is in the parts list of ${productLabel(u)}. Take it off that list first.`);
+}
+
+/** Its finished stock moves to the matching Stock panel (Products or Parts). */
+async function syncStockType(tx: Tx, productId: number, kind: Kind, userId?: number) {
+  const live = await tx
+    .select({ id: stockItems.id })
+    .from(stockItems)
+    .where(and(eq(stockItems.productId, productId), isNull(stockItems.deletedAt)));
+  for (const s of live)
+    await updateLogged(
+      tx,
+      stockItems,
+      s.id,
+      { type: kind === "part" ? "printed_part" : "finished_product" },
+      { userId, reason: "Type of its product changed" },
+    );
+}
+
+/**
+ * Product or part, chosen on Start print or Import (Dec 15): changes the item itself, everywhere.
+ * A part is never sold, so its price and packaging go with the same logged edit.
+ */
+export async function setProductKind(tx: Tx, id: number, kind: Kind, userId?: number | null) {
+  const [p] = await tx.select().from(products).where(eq(products.id, id)).for("update");
+  if (!p || p.kind === kind) return;
+  const why = await kindChangeBlockers(tx, id, kind);
+  if (why.length) throw new ProductKindError(why[0]!);
+  await updateLogged(
+    tx,
+    products,
+    id,
+    kind === "part" ? { kind, salePriceUsd: null, packagingItemId: null } : { kind },
+    { userId, reason: "Changed on the plate" },
+  );
+  await syncStockType(tx, id, kind, userId ?? undefined);
 }
 
 export class ProductDeleteError extends Error {}

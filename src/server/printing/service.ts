@@ -25,6 +25,7 @@ import { appDefaults, currentSettings } from "@/server/settings/service";
 import { currentAverage, onHand, recordMovement, replayAverages } from "@/server/stock/ledger";
 import { stockItemOf } from "@/server/stock/items";
 import type { ImportInput } from "@/server/recipes/schema";
+import { setProductKind } from "@/server/products/service";
 import {
   ensureColourChanges,
   prepareImport,
@@ -205,6 +206,7 @@ export async function startOptions(db: Db) {
           qty: recipeItems.qtyOnPlate,
           gramsPerPiece: recipeItems.gramsPerPiece,
           name: products.name,
+          kind: products.kind,
           productId: recipeItems.productId,
           objectName: recipeItems.objectName,
         })
@@ -242,6 +244,7 @@ export async function startOptions(db: Db) {
         .filter((i) => i.recipeId === r.id)
         .map((i) => ({
           name: i.name,
+          kind: i.kind,
           qty: i.qty,
           gramsPerPiece: i.gramsPerPiece,
           productId: i.productId,
@@ -329,6 +332,9 @@ export type StartInput = {
   plates?: number | null;
   /** "Print again" of this job: its plates left move to the new job. */
   againOf?: number | null;
+  /** Product or part per item on the plate (Dec 15), by product id: changes the item itself. */
+  kinds?: Record<number, "product" | "part">;
+  userId?: number;
 };
 
 /** D33/D34: Start inserts the job with no finished_at and snapshots today's inputs (rule 4). */
@@ -375,6 +381,10 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
         ),
       );
     if (gone.length) throw new PrintError(`${gone[0]!.name} was deleted. Restore it in Change history to print it.`);
+    for (const it of items) {
+      const kind = input.kinds?.[it.productId];
+      if (kind) await setProductKind(tx, it.productId, kind, input.userId);
+    }
     const plateGrams = r.gramsOverride ?? r.totalGrams;
     if (plateGrams == null) throw new PrintError("That recipe has no grams. Set actual grams on the recipe.");
 
@@ -506,7 +516,7 @@ export async function startJobFromFile(
 ): Promise<{ jobId: number; recipeId: number }> {
   const prepared = await prepareImport(db, input.recipe);
   return db.transaction(async (tx) => {
-    const r = await saveImport(tx, prepared);
+    const r = await saveImport(tx, prepared, input.start.userId);
     const jobId = await startJobIn(tx, { ...input.start, recipeId: r.id }, now);
     return { jobId, recipeId: r.id };
   });

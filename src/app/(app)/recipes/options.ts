@@ -12,7 +12,8 @@ export async function importOptions() {
     tolerance,
     products: products.map((p) => ({
       id: p.id,
-      label: `${productLabel(p)}${p.kind === "part" ? " (part)" : ""}`,
+      label: productLabel(p),
+      kind: p.kind,
     })),
   };
 }

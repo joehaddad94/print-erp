@@ -9,12 +9,15 @@ export function Segmented({
   legend,
   options,
   defaultValue,
+  value,
   onChange,
 }: {
   name: string;
   legend: string;
   options: readonly { value: string; label: string }[];
   defaultValue?: string;
+  /** Controlled: the checked option follows this (set onChange too). */
+  value?: string;
   onChange?: (value: string) => void;
 }) {
   return (
@@ -27,7 +30,9 @@ export function Segmented({
               type="radio"
               name={name}
               value={o.value}
-              defaultChecked={o.value === (defaultValue ?? options[0]?.value)}
+              {...(value !== undefined
+                ? { checked: o.value === value }
+                : { defaultChecked: o.value === (defaultValue ?? options[0]?.value) })}
               onChange={onChange ? () => onChange(o.value) : undefined}
               className="peer absolute inset-0 size-full cursor-pointer opacity-0"
             />

@@ -8,6 +8,7 @@ import { requireUser } from "@/server/auth/session";
 import { f, failure, formValues, validate, type FormState } from "@/server/form";
 import { importProblems, importSchema } from "@/server/recipes/schema";
 import { ImportError } from "@/server/recipes/service";
+import { ProductKindError } from "@/server/products/service";
 import {
   deleteJob,
   editFinishedJob,
@@ -77,8 +78,12 @@ const startFromFileSchema = withFilament(startFields);
  * the file is saved as a recipe and the print started together (Nov 26).
  */
 export async function startPrintAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  await requireUser();
+  const user = await requireUser();
   const { recipeImport, ...values } = formValues(fd);
+  // Product or part per item of a saved recipe (Dec 15): "kind-<productId>" radios.
+  const kinds: Record<number, "product" | "part"> = {};
+  for (const [k, v] of Object.entries(values))
+    if (k.startsWith("kind-") && (v === "product" || v === "part")) kinds[Number(k.slice(5))] = v;
   try {
     if (recipeImport) {
       const v = validate(startFromFileSchema, values);
@@ -96,17 +101,22 @@ export async function startPrintAction(_prev: FormState, fd: FormData): Promise<
         const fieldErrors = Object.fromEntries(Object.entries(p.fieldErrors).map(([k, m]) => [`recipe.${k}`, m]));
         return { ...failure(values, p.error), fieldErrors };
       }
-      await startJobFromFile(db(), { recipe: recipe.data, start: v.data });
+      await startJobFromFile(db(), { recipe: recipe.data, start: { ...v.data, userId: user.id } });
     } else {
       const v = validate(startSchema, values);
       if (!v.ok) return v.state;
-      await startJob(db(), v.data);
+      await startJob(db(), { ...v.data, kinds, userId: user.id });
     }
   } catch (e) {
-    return failure(
+    const state = failure(
       values,
-      e instanceof PrintError || e instanceof ImportError ? e.message : "Couldn't start. Nothing was saved. Try again.",
+      e instanceof PrintError || e instanceof ImportError || e instanceof ProductKindError
+        ? e.message
+        : "Couldn't start. Nothing was saved. Try again.",
     );
+    if (e instanceof ImportError && e.field?.startsWith("items."))
+      return { ...state, fieldErrors: { [`recipe.${e.field}`]: e.message } };
+    return state;
   }
   refresh();
   redirect("/");

@@ -11,6 +11,8 @@ export const importItemSchema = z
       .max(NAME_MAX, `Keep the product name to ${NAME_MAX} characters or fewer`)
       .nullable(),
     newProductKind: z.enum(["product", "part"]).default("product"),
+    /** Product or part (Dec 15): for a new item its type; for an existing one, changes the item itself. */
+    kind: z.enum(["product", "part"]).optional(),
     objectName: z.string().max(300).nullable(),
     qty: z.number({ error: "Enter how many are on the plate" }).int("Pieces must be a whole number").positive(),
     gramsPerPiece: z.number({ error: "Enter grams per piece" }).positive("Grams per piece must be more than 0"),
@@ -76,7 +78,7 @@ export function importProblems(error: z.ZodError): { error: string; fieldErrors:
 
 /** Payload paths that have a field on the import screen. */
 export const IMPORT_FIELDS =
-  /^(name|changeNote|confirmed\.(totalGrams|estimatedSeconds)|items\.\d+\.(newProductName|qty|gramsPerPiece|productId))$/;
+  /^(name|changeNote|confirmed\.(totalGrams|estimatedSeconds)|items\.\d+\.(newProductName|qty|gramsPerPiece|productId|kind))$/;
 
 /** D15 overrides: blank = use the file's value / the setting. */
 export const overridesSchema = z.object({

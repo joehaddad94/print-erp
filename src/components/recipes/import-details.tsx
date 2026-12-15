@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { NAME_MAX } from "@/server/form";
 import { formatDuration } from "@/lib/format";
 import { gramsCheckMessage, num } from "./grams-split";
-import { round, type GcodeImport, type ProductOption, type RecipeGroup } from "./use-gcode-import";
+import { round, type GcodeImport, type Kind, type ProductOption, type RecipeGroup } from "./use-gcode-import";
 
 /**
  * What a new .gcode becomes (D14, D17), as in the prototype's Import G-code: what the file says,
@@ -125,72 +125,96 @@ export function ImportDetails({
       </Section>
 
       <Section nested={nested} title="What's on the plate">
-        {rows.map((r, i) => (
-          <fieldset
-            key={i}
-            className={cn("flex flex-col gap-3", rows.length > 1 && "rounded-md border border-border p-3")}
-          >
-            {rows.length > 1 ? <legend className="px-1 text-sm font-semibold">{r.label}</legend> : null}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field id={`${idPrefix}-item-${i}-product`} label="Product or part" error={err(`items.${i}.productId`)}>
-                <select
-                  id={`${idPrefix}-item-${i}-product`}
-                  value={r.productId}
-                  onChange={(e) => update(i, { productId: e.target.value })}
-                  className="control px-3 text-ink"
-                >
-                  <option value="">New product…</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field id={`${idPrefix}-item-${i}-qty`} label="Pieces on plate" error={err(`items.${i}.qty`)}>
-                <Input
-                  id={`${idPrefix}-item-${i}-qty`}
-                  inputMode="numeric"
-                  value={r.qty}
-                  onChange={(e) => update(i, { qty: e.target.value })}
-                  className="tabular-nums"
-                />
-              </Field>
-            </div>
-            {r.productId ? null : (
-              <Field id={`${idPrefix}-item-${i}-new`} label="New product name" error={err(`items.${i}.newProductName`)}>
-                <Input
-                  id={`${idPrefix}-item-${i}-new`}
-                  value={r.newName}
-                  maxLength={NAME_MAX}
-                  invalid={!!err(`items.${i}.newProductName`)}
-                  onChange={(e) => update(i, { newName: e.target.value })}
-                />
-              </Field>
-            )}
-            <Field
-              id={`${idPrefix}-item-${i}-grams`}
-              label="Grams per piece"
-              error={err(`items.${i}.gramsPerPiece`)}
-              hint={
-                rows.length > 1
-                  ? "For one piece. Splits the cost when the plate has more than one product."
-                  : num(r.qty) > 1
-                    ? "For one piece, not the whole plate."
-                    : undefined
-              }
+        {rows.map((r, i) => {
+          const picked = r.productId ? products.find((p) => String(p.id) === r.productId) : undefined;
+          const kind = r.kind ?? picked?.kind ?? "product";
+          const changed = !!picked && kind !== picked.kind;
+          return (
+            <fieldset
+              key={i}
+              className={cn("flex flex-col gap-3", rows.length > 1 && "rounded-md border border-border p-3")}
             >
-              <AffixInput
-                id={`${idPrefix}-item-${i}-grams`}
-                inputMode="decimal"
-                suffix="g"
-                value={r.grams}
-                onChange={(e) => update(i, { grams: e.target.value })}
-                className="tabular-nums"
-              />
-            </Field>
-          </fieldset>
-        ))}
+              {rows.length > 1 ? <legend className="px-1 text-sm font-semibold">{r.label}</legend> : null}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field id={`${idPrefix}-item-${i}-product`} label="Product or part" error={err(`items.${i}.productId`)}>
+                  <select
+                    id={`${idPrefix}-item-${i}-product`}
+                    value={r.productId}
+                    onChange={(e) => update(i, { productId: e.target.value, kind: null })}
+                    className="control px-3 text-ink"
+                  >
+                    <option value="">New item…</option>
+                    <ProductGroup label="Products" options={products.filter((p) => p.kind === "product")} />
+                    <ProductGroup label="Parts" options={products.filter((p) => p.kind === "part")} />
+                  </select>
+                </Field>
+                <Field id={`${idPrefix}-item-${i}-qty`} label="Pieces on plate" error={err(`items.${i}.qty`)}>
+                  <Input
+                    id={`${idPrefix}-item-${i}-qty`}
+                    inputMode="numeric"
+                    value={r.qty}
+                    onChange={(e) => update(i, { qty: e.target.value })}
+                    className="tabular-nums"
+                  />
+                </Field>
+              </div>
+              {r.productId ? null : (
+                <Field
+                  id={`${idPrefix}-item-${i}-new`}
+                  label={kind === "part" ? "New part name" : "New product name"}
+                  error={err(`items.${i}.newProductName`)}
+                >
+                  <Input
+                    id={`${idPrefix}-item-${i}-new`}
+                    value={r.newName}
+                    maxLength={NAME_MAX}
+                    invalid={!!err(`items.${i}.newProductName`)}
+                    onChange={(e) => update(i, { newName: e.target.value })}
+                  />
+                </Field>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Segmented
+                    name={`${idPrefix}-kind-${i}`}
+                    legend="Type"
+                    options={KINDS}
+                    value={kind}
+                    onChange={(v) => update(i, { kind: v as Kind })}
+                  />
+                  <KindNote
+                    id={`${idPrefix}-item-${i}-kind`}
+                    kind={kind}
+                    changed={changed}
+                    name={picked?.label}
+                    error={err(`items.${i}.kind`)}
+                  />
+                </div>
+                <Field
+                  id={`${idPrefix}-item-${i}-grams`}
+                  label="Grams per piece"
+                  error={err(`items.${i}.gramsPerPiece`)}
+                  hint={
+                    rows.length > 1
+                      ? "For one piece. Splits the cost when the plate has more than one product."
+                      : num(r.qty) > 1
+                        ? "For one piece, not the whole plate."
+                        : undefined
+                  }
+                >
+                  <AffixInput
+                    id={`${idPrefix}-item-${i}-grams`}
+                    inputMode="decimal"
+                    suffix="g"
+                    value={r.grams}
+                    onChange={(e) => update(i, { grams: e.target.value })}
+                    className="tabular-nums"
+                  />
+                </Field>
+              </div>
+            </fieldset>
+          );
+        })}
         {check ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <p
@@ -295,5 +319,59 @@ function Section({ nested, title, children }: { nested: boolean; title: string; 
       {heading}
       {children}
     </Card>
+  );
+}
+
+export const KINDS = [
+  { value: "product", label: "Product" },
+  { value: "part", label: "Part" },
+] as const;
+
+function ProductGroup({ label, options }: { label: string; options: ProductOption[] }) {
+  if (options.length === 0) return null;
+  return (
+    <optgroup label={label}>
+      {options.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.label}
+        </option>
+      ))}
+    </optgroup>
+  );
+}
+
+/**
+ * Under Product / Part (Dec 15): what the choice means. Type belongs to the item, so switching an
+ * existing one says it changes everywhere; a refusal from the server shows here.
+ */
+export function KindNote({
+  id,
+  kind,
+  changed,
+  name,
+  error,
+}: {
+  id: string;
+  kind: Kind;
+  changed: boolean;
+  name?: string;
+  error?: string;
+}) {
+  if (error)
+    return (
+      <p id={`${id}-error`} role="alert" className="text-xs font-medium text-danger">
+        {error}
+      </p>
+    );
+  return (
+    <p id={`${id}-hint`} className={cn("text-xs", changed ? "font-medium text-warning" : "text-ink-muted")}>
+      {changed
+        ? kind === "part"
+          ? `Makes ${name} a part everywhere: not sold, and its price is cleared.`
+          : `Makes ${name} a product everywhere: it can be sold.`
+        : kind === "part"
+          ? "Not sold. Goes to Parts in stock, for Assemble."
+          : "Sold on orders. Goes to Products in stock."}
+    </p>
   );
 }
