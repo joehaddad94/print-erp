@@ -202,6 +202,7 @@ const newLinesSchema = z.preprocess(
       productId: z.number().int().positive(),
       quantity: z.number({ error: "Enter how many" }).int("Enter a whole number").positive("Enter at least 1"),
       unitPrice: z.number().min(0, "The price can't be negative").nullable(),
+      color: z.string().max(60).nullish(),
     }),
     { error: "Check the items" },
   ),
@@ -247,6 +248,8 @@ const lineSchema = z.object({
   quantity: f.number("the quantity", { positive: true }).refine(Number.isInteger, "Enter a whole number"),
   unitPrice: f.optionalNumber("the price", { min: 0 }),
   customization: f.optionalText(300),
+  /** Dec 28: the colour wanted; empty = any colour. */
+  color: f.optionalText(60),
 });
 
 export async function addLineAction(orderId: number, _p: FormState, fd: FormData): Promise<FormState> {
@@ -274,7 +277,9 @@ export async function updateLineAction(
   const v = validate(lineSchema.omit({ productId: true }), values);
   if (!v.ok) return v.state;
   try {
-    await updateLine(db(), lineId, v.data, user.id);
+    // A form without the colour field keeps the line's colour.
+    const { color, ...rest } = v.data;
+    await updateLine(db(), lineId, "color" in values ? { ...rest, color } : rest, user.id);
   } catch (e) {
     return fail(values, e);
   }
@@ -293,7 +298,7 @@ export async function updateLineFieldAction(
   const o = await getOrder(db(), orderId);
   const l = o?.lines.find((x) => x.id === lineId);
   if (!o || !l) return { ok: false, error: "This item was removed." };
-  const current = { quantity: l.quantity, unitPrice: l.unitPrice, customization: l.customization };
+  const current = { quantity: l.quantity, unitPrice: l.unitPrice, customization: l.customization, color: l.color };
   let error: string | null = null;
   const res = await saveInlineField(lineSchema.omit({ productId: true }), current, field, raw, async (data) => {
     try {

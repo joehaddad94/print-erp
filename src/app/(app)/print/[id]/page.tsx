@@ -10,7 +10,7 @@ import { requireUser } from "@/server/auth/session";
 import { historyFor } from "@/server/edits/engine";
 import { deletePrintAction, editPrintAction, finishPrintAction, logAgainAction } from "@/server/printing/actions";
 import { LogAgainButton } from "@/components/printing/log-again";
-import { getJob, jobForFinish, platesLeft, printStockImpact } from "@/server/printing/service";
+import { getJob, jobColourChoices, jobForFinish, platesLeft, printStockImpact } from "@/server/printing/service";
 import { listProducts, productLabel } from "@/server/products/service";
 
 const s = (v: number | null | undefined) => (v == null ? "" : String(Number(v.toFixed(3))));
@@ -40,6 +40,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
     kind: i.productKind,
     gramsPerPiece: i.line.gramsPerPiece,
     productId: i.line.productId,
+    colour: i.line.color,
   }));
   const forFinish = jobForFinish(job);
   const filaments = job.filaments.map((f) => ({
@@ -66,10 +67,11 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
         powerCut: false,
         failureReason: "",
       };
-  const [history, impact, productList] = await Promise.all([
+  const [history, impact, productList, colourChoices] = await Promise.all([
     finished ? historyFor(db(), "print_jobs", id) : [],
     finished ? printStockImpact(db(), id) : [],
     finished && editing ? listProducts(db()) : null,
+    jobColourChoices(db(), job),
   ]);
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const del = (
@@ -122,7 +124,8 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
       action={(finished ? editPrintAction : finishPrintAction).bind(null, id)}
       job={forFinish}
       estimateHours={estimateHours}
-      items={items.map((it) => {
+      items={items.map((row) => {
+        const it = { ...row, colourChoices: colourChoices[row.productId] ?? [] };
         const x = impact.find((m) => m.productId === it.productId);
         return x && x.gone > 0
           ? {
@@ -177,15 +180,17 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
     good: Object.fromEntries(job.items.map((i) => [i.line.id, i.line.qtyGood ?? 0])),
     weighed: Object.fromEntries(job.filaments.map((f) => [f.line.id, f.line.weighedGrams])),
   });
+  /** "Croix · Black": the product and the colour its pieces went to stock in (Dec 28). */
+  const pieceName = (i: { productName: string; productVariant: string | null; line: { color: string | null } }) => {
+    const name = productLabel({ name: i.productName, variant: i.productVariant });
+    return i.line.color ? `${name} · ${i.line.color}` : name;
+  };
   const usd = (n: number) => formatMoney(n, "USD");
   const usedGrams = job.filaments.reduce((g, f) => g + Number(f.line.gramsUsed), 0);
   const charged = cost.complete ? cost.items.reduce((sum, it) => sum + (it.unitCost ?? 0) * it.good, 0) : null;
   const allowance = cost.complete && charged != null ? Math.max(0, charged - cost.total + cost.wasteTotal) : null;
   const perPiece = cost.complete && good > 0 ? charged! / good : null;
-  const title =
-    job.items.length === 1
-      ? `${productLabel({ name: job.items[0]!.productName, variant: job.items[0]!.productVariant })} ×${good}`
-      : `${job.recipe.name} ×${good}`;
+  const title = job.items.length === 1 ? `${pieceName(job.items[0]!)} ×${good}` : `${job.recipe.name} ×${good}`;
   const timeline = [
     { id: "finished", at: job.finishedAt!, text: "Finished" },
     ...history.map((e) => ({
@@ -225,9 +230,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
                 pieces={
                   job.items
                     .filter((i) => (i.line.qtyGood ?? 0) > 0)
-                    .map(
-                      (i) => `${i.line.qtyGood} × ${productLabel({ name: i.productName, variant: i.productVariant })}`,
-                    )
+                    .map((i) => `${i.line.qtyGood} × ${pieceName(i)}`)
                     .join(", ") || "nothing"
                 }
                 action={logAgainAction.bind(null, id)}
@@ -270,10 +273,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
                   value={
                     job.items
                       .filter((i) => (i.line.qtyGood ?? 0) > 0)
-                      .map(
-                        (i) =>
-                          `${i.line.qtyGood} × ${productLabel({ name: i.productName, variant: i.productVariant })}`,
-                      )
+                      .map((i) => `${i.line.qtyGood} × ${pieceName(i)}`)
                       .join(", ") || "Nothing"
                   }
                 />

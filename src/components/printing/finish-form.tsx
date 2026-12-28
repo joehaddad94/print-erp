@@ -21,6 +21,10 @@ type Item = {
   productId?: number;
   /** Edit: a warning shown under the product picker (pieces already sold or used). */
   moveNote?: string;
+  /** Colour the pieces go to stock in (Dec 28); null = no colour. */
+  colour?: string | null;
+  /** Colours to offer: the product's colours and the print's filaments. */
+  colourChoices?: string[];
 };
 type Filament = {
   id: number;
@@ -343,6 +347,30 @@ export function FinishForm({
                   </span>
                 </div>
                 {products && i.moveNote ? <p className="text-sm text-warning">{i.moveNote}</p> : null}
+                {i.colour !== undefined ? (
+                  <div className="flex items-center gap-3 pl-12">
+                    <label htmlFor={fid(`colour-${i.id}`)} className="shrink-0 text-sm text-ink-muted">
+                      Colour
+                    </label>
+                    <Input
+                      id={fid(`colour-${i.id}`)}
+                      name={`colour-${i.id}`}
+                      list={i.colourChoices?.length ? `${fid(`colour-${i.id}`)}-list` : undefined}
+                      autoComplete="off"
+                      maxLength={60}
+                      placeholder="No colour"
+                      defaultValue={v(`colour-${i.id}`, i.colour ?? "")}
+                      className="min-w-0 flex-1"
+                    />
+                    {i.colourChoices?.length ? (
+                      <datalist id={`${fid(`colour-${i.id}`)}-list`}>
+                        {i.colourChoices.map((c) => (
+                          <option key={c} value={c} />
+                        ))}
+                      </datalist>
+                    ) : null}
+                  </div>
+                ) : null}
                 {err(`good-${i.id}`) ? (
                   <p id={`${fid(`good-${i.id}`)}-error`} role="alert" className="text-sm font-medium text-danger">
                     {err(`good-${i.id}`)}

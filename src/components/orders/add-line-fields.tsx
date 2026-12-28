@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { NumberField, SelectField, TextField } from "@/components/form/fields";
+import { ColourField } from "@/components/form/colour-field";
 import { formatMoney } from "@/lib/money";
 
-type P = { id: number; label: string; salePriceUsd: number | null };
+type P = { id: number; label: string; salePriceUsd: number | null; colours?: string[] };
 
 /** Price is pre-filled from the product (blank = product price) and may be changed, even to 0 (D45). */
 export function AddLineFields({
@@ -41,7 +42,14 @@ export function AddLineFields({
           }
         />
       </div>
-      <TextField name="customization" label="Customization" hint="Name, colour or text, if any." />
+      <ColourField
+        name="color"
+        label="Colour"
+        placeholder="Any colour"
+        suggestions={p?.colours ?? []}
+        hint="Empty = any colour. A colour reserves and delivers only pieces of that colour."
+      />
+      <TextField name="customization" label="Customization" hint="Name or text, if any." />
     </>
   );
 }

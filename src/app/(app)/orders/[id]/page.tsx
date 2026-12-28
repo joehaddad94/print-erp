@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { ActionForm } from "@/components/form/action-form";
 import { AddItem } from "@/components/orders/add-item";
+import { colourStockByProduct } from "@/server/products/catalogue";
 import { AddLineFields } from "@/components/orders/add-line-fields";
 import { CopyForDriver } from "@/components/orders/copy-for-driver";
 import { LineEdit } from "@/components/orders/line-edit";
@@ -74,12 +75,13 @@ export default async function OrderPage({ params }: PageProps<"/orders/[id]">) {
   const id = Number((await params).id);
   const o = Number.isInteger(id) ? await getOrder(db(), id) : null;
   if (!o) notFound();
-  const [products, opts, history, partsNeeded, donors] = await Promise.all([
+  const [products, opts, history, partsNeeded, donors, colours] = await Promise.all([
     sellableProducts(db()),
     orderFormOptions(),
     historyFor(db(), "orders", id),
     partsShortfall(db(), id),
     donorsFor(db(), id),
+    colourStockByProduct(db()),
   ]);
   const open = (OPEN_STATUSES as readonly string[]).includes(o.status);
   const cancelled = o.status === "cancelled";
@@ -243,11 +245,13 @@ export default async function OrderPage({ params }: PageProps<"/orders/[id]">) {
                           }
                           note={l.customization ?? ""}
                           currency={cur}
+                          colour={l.color ?? ""}
                         />
                       ) : (
                         <>
                           <p className="font-medium">
                             {l.quantity} × {name}
+                            {l.color ? <span className="font-normal text-ink-muted"> · {l.color}</span> : null}
                           </p>
                           <p className="text-xs text-ink-muted">
                             {money(l.unitPrice)} each{l.customization ? ` · ${l.customization}` : ""}
@@ -313,7 +317,12 @@ export default async function OrderPage({ params }: PageProps<"/orders/[id]">) {
               <AddItem hint="Stock is reserved by itself: when you confirm, and when a print finishes.">
                 <ActionForm action={addLineAction.bind(null, o.id)} submitLabel="Add item" defaults={{ quantity: "1" }}>
                   <AddLineFields
-                    products={products.map((p) => ({ id: p.id, label: productLabel(p), salePriceUsd: p.salePriceUsd }))}
+                    products={products.map((p) => ({
+                      id: p.id,
+                      label: productLabel(p),
+                      salePriceUsd: p.salePriceUsd,
+                      colours: colours.get(p.id)?.map((x) => x.colour) ?? [],
+                    }))}
                     currency={cur}
                     rateToUsd={o.rateToUsd}
                   />

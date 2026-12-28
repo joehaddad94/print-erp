@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { requireOwner, requireUser } from "@/server/auth/session";
 import { f, failure, formValues, validate, type FormState } from "@/server/form";
-import { ADJUST_REASONS, AdjustError, adjustStock } from "./adjust";
+import { ADJUST_REASONS, AdjustError, adjustStock, moveColour } from "./adjust";
 import { createStockItem, StockItemError, updateStockItem } from "./items";
 
 const schema = z.object({
@@ -111,4 +111,30 @@ export async function saveStockItemAction(
   }
   for (const p of ["/", "/stock", "/history", "/print", "/purchases", "/products", "/calculator"]) revalidatePath(p);
   redirect(`/stock?adjusted=${encodeURIComponent(`${name} saved`)}`);
+}
+
+const moveColourSchema = z.object({
+  from: z.string().max(60).default(""),
+  qty: f.number("how many", { positive: true }).refine(Number.isInteger, "Enter a whole number"),
+  to: f.optionalText(60),
+});
+
+/** Product page "Change colour" (Dec 28, owner only): N pieces leave one colour for another. */
+export async function moveColourAction(productId: number, _p: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireOwner();
+  const values = formValues(fd);
+  const v = validate(moveColourSchema, values);
+  if (!v.ok) return v.state;
+  try {
+    const r = await moveColour(db(), { productId, from: v.data.from || null, to: v.data.to, qty: v.data.qty }, me.id);
+    for (const p of ["/", "/stock", "/history", "/orders", `/products/${productId}`]) revalidatePath(p);
+    return {
+      ok: true,
+      message: `${r.qty} moved from ${r.from ?? "no colour"} to ${r.to ?? "no colour"}.`,
+      version: Date.now(),
+    };
+  } catch (e) {
+    if (e instanceof AdjustError) return failure(values, e.message);
+    throw e;
+  }
 }

@@ -88,8 +88,9 @@ export const stockItems = pgTable(
     reorderLevel: qty("reorder_level"),
   },
   (t) => [
-    uniqueIndex("stock_items_product_uq")
-      .on(t.productId)
+    // Dec 28: one stock item per product and colour; colour null = "No colour" (stock from before colours).
+    uniqueIndex("stock_items_product_colour_uq")
+      .on(t.productId, sql`lower(coalesce(${t.color}, ''))`)
       .where(sql`${t.productId} is not null and ${t.deletedAt} is null`),
     check(
       "stock_items_unit_matches_type",

@@ -14,6 +14,7 @@ export function LineEdit({
   priceShown,
   note,
   currency,
+  colour,
 }: {
   save: Save;
   name: string;
@@ -23,10 +24,13 @@ export function LineEdit({
   priceShown: string;
   note: string;
   currency: "USD" | "LBP";
+  /** Dec 28: the colour wanted, "" = any colour. */
+  colour: string;
 }) {
   const q = useCallback((v: string) => save("quantity", v), [save]);
   const p = useCallback((v: string) => save("unitPrice", v), [save]);
   const n = useCallback((v: string) => save("customization", v), [save]);
+  const c = useCallback((v: string) => save("color", v), [save]);
   return (
     <>
       <p className="font-medium">
@@ -42,6 +46,8 @@ export function LineEdit({
           prefix={currency === "USD" ? "$" : undefined}
           suffix={currency === "LBP" ? " LBP each" : " each"}
         />
+        <span aria-hidden="true">·</span>
+        <InlineEdit label="colour" value={colour} save={c} placeholder="Any colour" />
         <span aria-hidden="true">·</span>
         <InlineEdit label="line note" value={note} save={n} wide placeholder="Add a note" />
       </p>

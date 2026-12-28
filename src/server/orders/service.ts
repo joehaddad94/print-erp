@@ -1,19 +1,19 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
-import {
-  customers,
-  orderBalance,
-  orderItems,
-  orders,
-  payments,
-  products,
-  stockAvailable,
-  stockItems,
-  stockMovements,
-} from "@/db/schema";
+import { customers, orderBalance, orderItems, orders, payments, products, stockMovements } from "@/db/schema";
 import { lastEdited, softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
 import { currentAverage, recordMovement } from "@/server/stock/ledger";
+import {
+  cleanColour,
+  colourBuckets,
+  colourItem,
+  freeFor,
+  lockProduct,
+  pickAnyColour,
+  productColours,
+  sameColour,
+} from "@/server/stock/colours";
 import { allocate } from "./allocate";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -266,7 +266,14 @@ function assertOpen(o: { status: OrderStatus }) {
   if (o.status === "cancelled") throw new OrderError("This order is cancelled.");
 }
 
-export type LineInput = { productId: number; quantity: number; unitPrice: number | null; customization: string | null };
+export type LineInput = {
+  productId: number;
+  quantity: number;
+  unitPrice: number | null;
+  customization: string | null;
+  /** Dec 28: the colour wanted; null = any colour. Left out = unchanged (edit). */
+  color?: string | null;
+};
 
 /** O-01/D31: only products with a sale price; the price is pre-filled and may be changed, even to $0 (D45). */
 export async function addLine(db: Db, orderId: number, i: LineInput) {
@@ -283,7 +290,14 @@ export async function addLine(db: Db, orderId: number, i: LineInput) {
     const unitPrice = i.unitPrice ?? p.salePriceUsd / o.rateToUsd;
     const [line] = await tx
       .insert(orderItems)
-      .values({ orderId, productId: p.id, quantity: i.quantity, unitPrice, customization: i.customization })
+      .values({
+        orderId,
+        productId: p.id,
+        quantity: i.quantity,
+        unitPrice,
+        customization: i.customization,
+        color: cleanColour(i.color),
+      })
       .returning({ id: orderItems.id });
     if (o.status === "confirmed") await reserveLines(tx, orderId);
     return line!.id;
@@ -296,6 +310,9 @@ export async function updateLine(db: Db, lineId: number, i: Omit<LineInput, "pro
     if (!line || line.deletedAt) throw new OrderError("That line no longer exists.");
     const o = await lockOrder(tx, line.orderId);
     assertOpen(o);
+    const colour = i.color === undefined ? line.color : cleanColour(i.color);
+    // Another colour: the pieces held for the old one go back, and this line reserves again.
+    const recolour = !sameColour(colour, line.color);
     const changed = await updateLogged(
       tx,
       orderItems,
@@ -304,12 +321,13 @@ export async function updateLine(db: Db, lineId: number, i: Omit<LineInput, "pro
         quantity: i.quantity,
         unitPrice: i.unitPrice ?? line.unitPrice,
         customization: i.customization,
-        qtyReserved: Math.min(line.qtyReserved, i.quantity),
+        color: colour,
+        qtyReserved: recolour ? 0 : Math.min(line.qtyReserved, i.quantity),
       },
       { userId },
     );
     // Fewer pieces: the freed ones go to the next order. More: this order takes what's free.
-    if (i.quantity < line.qtyReserved) await allocate(tx, line.productId, userId);
+    if (i.quantity < line.qtyReserved || (recolour && line.qtyReserved > 0)) await allocate(tx, line.productId, userId);
     if (o.status === "confirmed") await reserveLines(tx, line.orderId, userId);
     return changed;
   });
@@ -323,14 +341,6 @@ export async function deleteLine(db: Db, lineId: number, userId?: number) {
     await softDeleteLogged(tx, orderItems, lineId, { userId });
     if (line.qtyReserved > 0) await allocate(tx, line.productId, userId);
   });
-}
-
-async function productStockId(tx: Tx | Db, productId: number) {
-  const [s] = await tx
-    .select({ id: stockItems.id })
-    .from(stockItems)
-    .where(and(eq(stockItems.productId, productId), isNull(stockItems.deletedAt)));
-  return s?.id ?? null;
 }
 
 /**
@@ -355,12 +365,9 @@ async function reserveLines(tx: Tx, orderId: number, userId?: number) {
     for (const line of lines) {
       const need = line.quantity - line.qtyReserved;
       if (need <= 0) continue;
-      const stockId = await productStockId(tx, line.productId);
-      if (stockId == null) continue;
-      // Lock the item's movements so two reservations can't take the same pieces.
-      await tx.execute(sql`select pg_advisory_xact_lock(${stockId})`);
-      const [a] = await tx.select().from(stockAvailable).where(eq(stockAvailable.stockItemId, stockId));
-      const take = Math.max(0, Math.min(need, Math.floor(a?.available ?? 0)));
+      // One lock per product (every colour): two reservations can't take the same pieces.
+      await lockProduct(tx, line.productId);
+      const take = Math.max(0, Math.min(need, await freeFor(tx, line.productId, line.color)));
       if (take > 0) {
         await updateLogged(
           tx,
@@ -401,6 +408,8 @@ export async function takeFrom(db: Db, lineId: number, fromLineId: number, userI
     if (!to || to.deletedAt || !from || from.deletedAt) throw new OrderError("That item no longer exists.");
     if (to.productId !== from.productId || to.orderId === from.orderId)
       throw new OrderError("Pieces can only move between orders of the same product.");
+    if (to.color != null && !sameColour(to.color, from.color))
+      throw new OrderError(`That order's pieces aren't ${to.color}.`);
     const [a, b] = to.orderId < from.orderId ? [to.orderId, from.orderId] : [from.orderId, to.orderId];
     const first = await lockOrder(tx, a);
     const second = await lockOrder(tx, b);
@@ -439,7 +448,8 @@ export async function donorsFor(db: Db, orderId: number) {
     .innerJoin(orders, eq(orders.id, orderItems.orderId))
     .innerJoin(
       sql`order_items t`,
-      sql`t.product_id = ${orderItems.productId} and t.order_id = ${orderId} and t.deleted_at is null and t.quantity > t.qty_reserved`,
+      sql`t.product_id = ${orderItems.productId} and t.order_id = ${orderId} and t.deleted_at is null and t.quantity > t.qty_reserved
+        and (t.color is null or lower(t.color) = lower(${orderItems.color}))`,
     )
     .where(
       and(
@@ -519,8 +529,19 @@ export async function deliver(
       throw new OrderError("Every line must be fully reserved before delivery. Print or reserve the rest.");
 
     for (const { line, product } of lines) {
-      const stockId = (await productStockId(tx, product.id))!;
-      const unitCostUsd = (await currentAverage(tx, stockId)) ?? 0;
+      await lockProduct(tx, product.id);
+      // Dec 28: a colour comes from its own stock; "any colour" from no colour first, then the most.
+      const from = line.color
+        ? [{ stockItemId: (await colourItem(tx, product.id, line.color))!, qty: line.quantity }]
+        : await pickAnyColour(tx, product.id, line.quantity, orderId);
+      let costSum = 0;
+      let minutesSum: number | null = 0;
+      for (const f of from) {
+        costSum += ((await currentAverage(tx, f.stockItemId)) ?? 0) * f.qty;
+        const m = await labourMinutes(tx, f.stockItemId);
+        minutesSum = minutesSum == null || m == null ? null : minutesSum + m * f.qty;
+      }
+      const unitCostUsd = costSum / line.quantity;
       let packagingCost: number | null = null;
       if (product.packagingItemId != null) {
         packagingCost = (await currentAverage(tx, product.packagingItemId)) ?? 0;
@@ -532,15 +553,18 @@ export async function deliver(
           orderItemId: line.id,
         });
       }
-      const minutes = await labourMinutes(tx, stockId);
-      await recordMovement(tx, {
-        stockItemId: stockId,
-        amount: -line.quantity,
-        reason: "sale",
-        movedAt: now,
-        orderItemId: line.id,
-        unitCostUsd,
-      });
+      const minutes = minutesSum == null ? null : minutesSum / line.quantity;
+      for (const f of from) {
+        const cost = await currentAverage(tx, f.stockItemId);
+        await recordMovement(tx, {
+          stockItemId: f.stockItemId,
+          amount: -f.qty,
+          reason: "sale",
+          movedAt: now,
+          orderItemId: line.id,
+          unitCostUsd: cost ?? 0,
+        });
+      }
       await tx
         .update(orderItems)
         .set({ unitCostUsd, packagingCostPerUnitUsd: packagingCost, labourMinutesPerUnit: minutes, updatedAt: now })
@@ -629,13 +653,14 @@ export async function getOrder(db: Db, id: number) {
       .where(and(eq(payments.orderId, id), isNull(payments.deletedAt)))
       .orderBy(asc(payments.paidOn), asc(payments.id)),
   ]);
-  const stockIds = new Map<number, number | null>();
-  for (const l of lines) stockIds.set(l.line.productId, await productStockId(db, l.line.productId));
-  const ids = [...stockIds.values()].filter((v): v is number => v != null);
-  const avail = ids.length
-    ? await db.select().from(stockAvailable).where(inArray(stockAvailable.stockItemId, ids))
-    : [];
-  const availFor = (productId: number) => avail.find((a) => a.stockItemId === stockIds.get(productId))?.available ?? 0;
+  const avail = await Promise.all(lines.map((l) => freeFor(db, l.line.productId, l.line.color)));
+  const colourChoices = new Map<number, { colour: string; onHand: number }[]>();
+  for (const l of lines)
+    if (!colourChoices.has(l.line.productId))
+      colourChoices.set(
+        l.line.productId,
+        (await productColours(db, l.line.productId)).map((b) => ({ colour: b.colour!, onHand: b.onHand })),
+      );
 
   const delivered = row.order.status === "delivered";
   const r = row.order.rateToUsd;
@@ -650,7 +675,10 @@ export async function getOrder(db: Db, id: number) {
   const estLines = open
     ? await Promise.all(
         lines.map(async ({ line }) => {
-          const stockId = stockIds.get(line.productId);
+          // An "any colour" line is costed like the colour it would most likely ship from.
+          const stockId = line.color
+            ? await colourItem(db, line.productId, line.color, { create: false })
+            : ((await colourBuckets(db, line.productId)).sort((x, y) => y.onHand - x.onHand)[0]?.stockItemId ?? null);
           if (stockId == null) return null;
           const cost = await currentAverage(db, stockId);
           if (cost == null) return null;
@@ -676,11 +704,12 @@ export async function getOrder(db: Db, id: number) {
     ...row.order,
     customer: row.customer,
     balance: row.balance,
-    lines: lines.map((l) => ({
+    lines: lines.map((l, i) => ({
       ...l.line,
       productName: l.productName,
       productVariant: l.productVariant,
-      available: availFor(l.line.productId),
+      available: avail[i]!,
+      colours: colourChoices.get(l.line.productId) ?? [],
       needToPrint: l.line.quantity - l.line.qtyReserved,
     })),
     payments: pays,
@@ -710,7 +739,7 @@ export function sellableProducts(db: Db) {
 export async function createOrderWithLines(
   db: Db,
   i: OrderInput & { status: "quoted" | "confirmed" },
-  lines: { productId: number; quantity: number; unitPrice: number | null }[],
+  lines: { productId: number; quantity: number; unitPrice: number | null; color?: string | null }[],
 ) {
   return db.transaction(async (tx) => {
     const customerId =
@@ -746,6 +775,7 @@ export async function createOrderWithLines(
         quantity: l.quantity,
         unitPrice: l.unitPrice ?? p.salePriceUsd / i.rateToUsd,
         customization: null,
+        color: cleanColour(l.color),
       });
     }
     if (i.status === "confirmed") await reserveLines(tx, o!.id);

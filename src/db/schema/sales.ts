@@ -66,6 +66,8 @@ export const orderItems = pgTable(
       .notNull()
       .references(() => products.id),
     quantity: integer("quantity").notNull(),
+    /** Colour wanted (Dec 28): reserves and delivers pieces of that colour only. Null = any colour. */
+    color: text("color"),
     customization: text("customization"),
     unitPrice: amount("unit_price").notNull(),
     qtyReserved: integer("qty_reserved").notNull().default(0),

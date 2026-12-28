@@ -18,16 +18,27 @@ export type OrderProduct = {
   priceUsd: number | null;
   costEachUsd: number | null;
   free: number;
+  /** Stock per colour (Dec 28): free for a line that asks for that colour. */
+  colours: { colour: string; free: number }[];
 };
 export type OrderCustomer = { id: number; name: string; sub: string };
 
-type Line = { productId: number; qty: string; price: string };
+/** colour "" = any colour. */
+type Line = { productId: number; qty: string; price: string; colour: string };
 
 const num = (s: string | undefined) => {
   const n = Number((s ?? "").replace(/,/g, ""));
   return s?.trim() && Number.isFinite(n) ? n : NaN;
 };
 const label = (p: OrderProduct) => (p.variant ? `${p.name} · ${p.variant}` : p.name);
+
+/** Pieces free for a line (Dec 28): any colour = the product's free; a colour = also that colour's. */
+export function freeForLine(p: OrderProduct, colour: string) {
+  const c = colour.trim().toLowerCase();
+  if (!c) return Math.max(0, Math.floor(p.free));
+  const own = p.colours.find((x) => x.colour.toLowerCase() === c)?.free ?? 0;
+  return Math.max(0, Math.floor(Math.min(p.free, own)));
+}
 
 /**
  * New order (prototype /orders/new): customer (search, or "+ New customer"), channel, the items
@@ -56,11 +67,13 @@ export function NewOrderForm({
         productId: number;
         quantity: number;
         unitPrice: number | null;
+        color?: string | null;
       }[];
       return parsed.map((l) => ({
         productId: l.productId,
         qty: String(l.quantity),
         price: l.unitPrice == null ? "" : String(l.unitPrice),
+        colour: l.color ?? "",
       }));
     } catch {
       return [];
@@ -197,6 +210,7 @@ function ItemsCard({
       productId: l.productId,
       quantity: Number.isFinite(num(l.qty)) ? num(l.qty) : null,
       unitPrice: Number.isFinite(num(l.price)) ? num(l.price) : null,
+      color: l.colour.trim() || null,
     })),
   );
   return (
@@ -208,7 +222,7 @@ function ItemsCard({
           {lines.map((l, i) => {
             const p = products.find((x) => x.id === l.productId)!;
             const q = num(l.qty);
-            const fromStock = Math.min(Number.isFinite(q) ? q : 0, Math.max(0, Math.floor(p.free)));
+            const fromStock = Math.min(Number.isFinite(q) ? q : 0, freeForLine(p, l.colour));
             const toPrint = Math.max(0, (Number.isFinite(q) ? q : 0) - fromStock);
             const total = q * num(l.price);
             return (
@@ -266,6 +280,30 @@ function ItemsCard({
                     <Icon name="close" size={16} />
                   </button>
                 </span>
+                <span className="flex w-full items-center gap-2">
+                  <label htmlFor={`line-${i}-colour`} className="w-12 shrink-0 text-sm text-ink-muted">
+                    Colour
+                  </label>
+                  <Input
+                    id={`line-${i}-colour`}
+                    list={p.colours.length ? `line-${i}-colours` : undefined}
+                    autoComplete="off"
+                    maxLength={60}
+                    placeholder="Any colour"
+                    value={l.colour}
+                    onChange={(e) => set(i, { colour: e.target.value })}
+                    className="min-w-0 flex-1"
+                  />
+                  {p.colours.length ? (
+                    <datalist id={`line-${i}-colours`}>
+                      {p.colours.map((c) => (
+                        <option key={c.colour} value={c.colour}>
+                          {`${c.free} free`}
+                        </option>
+                      ))}
+                    </datalist>
+                  ) : null}
+                </span>
               </li>
             );
           })}
@@ -295,7 +333,7 @@ function ItemsCard({
             return;
           }
           setNoPrice(null);
-          setLines((ls) => [...ls, { productId: p.id, qty: "1", price: priceFor(p) }]);
+          setLines((ls) => [...ls, { productId: p.id, qty: "1", price: priceFor(p), colour: "" }]);
           setPickerKey((k) => k + 1);
         }}
         hint="Price comes from the product. You can change it for this order."
@@ -332,16 +370,17 @@ function OrderTotal({
     productId: l.productId,
     quantity: Number.isFinite(num(l.qty)) ? num(l.qty) : 0,
     unitPrice: Number.isFinite(num(l.price)) ? num(l.price) : 0,
+    colour: l.colour.trim(),
   }));
   const rows = lines.map((l) => {
     const p = products.find((x) => x.id === l.productId);
     const q = l.quantity ?? 0;
     const lineTotal = q * (l.unitPrice ?? 0);
     const usdEach = (l.unitPrice ?? 0) / (lbp ? rate : 1);
-    const fromStock = Math.min(q, Math.max(0, Math.floor(p?.free ?? 0)));
+    const fromStock = Math.min(q, p ? freeForLine(p, l.colour) : 0);
     return {
       key: l.productId,
-      text: `${q} × ${p ? label(p) : "?"}`,
+      text: `${q} × ${p ? label(p) : "?"}${l.colour ? ` · ${l.colour}` : ""}`,
       lineTotal,
       profit: p?.costEachUsd != null ? q * (usdEach - p.costEachUsd) : 0,
       costKnown: p?.costEachUsd != null,

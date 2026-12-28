@@ -122,11 +122,18 @@ const finishInput = (job: Awaited<ReturnType<typeof getJob>>, o: Partial<FinishF
   ...o,
 });
 
+/** The product's stock item; prints go to the filament's colour (Dec 28), e.g. "Croix · White". */
 async function productStock(name: string) {
   const [s] = await db
     .select()
     .from(stockItems)
-    .where(and(eq(stockItems.name, name), isNull(stockItems.deletedAt)));
+    .where(
+      and(
+        sql`(${stockItems.name} = ${name} or ${stockItems.name} like ${name + " · %"})`,
+        isNull(stockItems.deletedAt),
+      ),
+    )
+    .orderBy(sql`${stockItems.color} is null`);
   return s!;
 }
 
@@ -454,7 +461,12 @@ describe("Prints list (Dec 3)", () => {
       [done, "done"],
     ]);
     const byId = new Map(rows.map((j) => [j.id, j]));
-    expect(byId.get(done)).toMatchObject({ title: "Croix", planned: 4, good: 4, machineName: expect.any(String) });
+    expect(byId.get(done)).toMatchObject({
+      title: "Croix · Black",
+      planned: 4,
+      good: 4,
+      machineName: expect.any(String),
+    });
     expect(byId.get(done)!.grams).toBeCloseTo(8, 5);
     expect(byId.get(failed)!.grams).toBeCloseTo(4, 5);
     expect(byId.get(failed)!.failureReason).toBe("Spaghetti");

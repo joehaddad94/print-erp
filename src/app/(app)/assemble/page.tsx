@@ -6,6 +6,7 @@ import { partsOf } from "@/server/assembly/service";
 import { requireUser } from "@/server/auth/session";
 import { productTable } from "@/server/products/catalogue";
 import { productLabel } from "@/server/products/service";
+import { colourBuckets, filamentColourNames } from "@/server/stock/colours";
 
 /** Assemble (prototype /assemble): turn printed parts into a finished product. */
 export default async function AssemblePage({ searchParams }: PageProps<"/assemble">) {
@@ -24,6 +25,8 @@ export default async function AssemblePage({ searchParams }: PageProps<"/assembl
             const part = all.find((y) => y.id === x.partId);
             return {
               id: x.id,
+              partId: x.partId,
+              colours: [] as { colour: string | null; onHand: number }[],
               name: productLabel(x),
               qtyPerProduct: x.qtyPerProduct,
               onHand: part?.onHand ?? 0,
@@ -33,6 +36,11 @@ export default async function AssemblePage({ searchParams }: PageProps<"/assembl
         })),
     )
   ).filter((p) => p.parts.length > 0);
+  // Dec 28: each part's stock per colour, so Assemble can say which colour it takes.
+  for (const p of products)
+    for (const x of p.parts)
+      x.colours = (await colourBuckets(db(), x.partId)).map((b) => ({ colour: b.colour, onHand: b.onHand }));
+  const colourSuggestions = await filamentColourNames(db());
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Beirut" });
   const initialId = typeof want === "string" && products.some((p) => String(p.id) === want) ? want : undefined;
   return (
@@ -46,7 +54,7 @@ export default async function AssemblePage({ searchParams }: PageProps<"/assembl
           </Link>
         </EmptyState>
       ) : (
-        <AssembleForm products={products} today={today} initialId={initialId} />
+        <AssembleForm products={products} today={today} initialId={initialId} colours={colourSuggestions} />
       )}
     </div>
   );
