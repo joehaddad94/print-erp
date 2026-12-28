@@ -24,12 +24,12 @@ const KIND: Record<Kind, string> = {
 function T({ label, value, kind, href }: { label: string; value: string; kind: Kind; href?: string }) {
   const body = (
     <>
-      <span className="tl text-xs whitespace-nowrap text-ink-muted">{label}</span>
+      <span className="tl text-xs break-words text-ink-muted">{label}</span>
       <span className="text-sm font-semibold whitespace-nowrap tabular-nums">{value}</span>
     </>
   );
   const cls = cn(
-    "flex min-h-tap min-w-tap flex-col justify-center rounded-md border px-2.5 py-1.5 text-ink",
+    "flex min-h-tap max-w-full min-w-tap flex-col justify-center rounded-md border px-2.5 py-1.5 text-ink",
     KIND[kind],
   );
   return href ? (
@@ -47,8 +47,8 @@ const Op = ({ children }: { children: string }) => (
 );
 function R({ label, value }: { label: string; value: string }) {
   return (
-    <span className="flex min-h-tap flex-col justify-center rounded-md bg-ink px-3 py-1.5 text-surface">
-      <span className="text-xs whitespace-nowrap">{label}</span>
+    <span className="flex min-h-tap max-w-full flex-col justify-center rounded-md bg-ink px-3 py-1.5 text-surface">
+      <span className="text-xs break-words">{label}</span>
       <span className="text-md font-semibold whitespace-nowrap tabular-nums">{value}</span>
     </span>
   );

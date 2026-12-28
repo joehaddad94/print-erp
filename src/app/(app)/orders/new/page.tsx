@@ -3,14 +3,19 @@ import { PageHeader } from "@/components/ui";
 import { db } from "@/db";
 import { requireUser } from "@/server/auth/session";
 import { listCustomers } from "@/server/orders/service";
-import { productTable } from "@/server/products/catalogue";
+import { colourStockByProduct, productTable } from "@/server/products/catalogue";
 import { orderFormOptions } from "../options";
 
 /** New order (prototype /orders/new). ?customer=<id> pre-picks the customer (from their page). */
 export default async function NewOrderPage({ searchParams }: PageProps<"/orders/new">) {
   await requireUser();
   const customer = (await searchParams).customer;
-  const [opts, customers, products] = await Promise.all([orderFormOptions(), listCustomers(db()), productTable(db())]);
+  const [opts, customers, products, colours] = await Promise.all([
+    orderFormOptions(),
+    listCustomers(db()),
+    productTable(db()),
+    colourStockByProduct(db()),
+  ]);
   return (
     <div className="flex flex-col gap-5">
       <PageHeader back={{ href: "/orders", label: "Orders" }} title="New order" />
@@ -37,6 +42,7 @@ export default async function NewOrderPage({ searchParams }: PageProps<"/orders/
             priceUsd: p.salePriceUsd,
             costEachUsd: p.costEachUsd,
             free: p.free,
+            colours: colours.get(p.id) ?? [],
           }))}
       />
     </div>

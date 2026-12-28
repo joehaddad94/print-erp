@@ -4,6 +4,8 @@ import { Link } from "@/components/ui/link";
 import { useId, useState, type ReactNode } from "react";
 import { ActionForm, useFieldState } from "@/components/form/action-form";
 import { NumberField } from "@/components/form/fields";
+import { ColourField } from "@/components/form/colour-field";
+import { filamentColourName } from "@/lib/colour";
 import { uploadGcode } from "@/components/recipes/gcode-client";
 import { ImportDetails, KindNote, KINDS } from "@/components/recipes/import-details";
 import {
@@ -190,6 +192,12 @@ export function StartForm({
   const partsGrams = partLines.reduce((s, l) => s + (l.grams > 0 ? l.grams : 0), 0);
   const fileSplit = showParts ? partLines.map((l) => ({ ...l, grams: l.grams > 0 ? l.grams : 0.01 })) : null;
   const costOf = (id: number | null) => options.filaments.find((f) => f.id === id)?.costPerGramUsd ?? null;
+  // Dec 28: the pieces' colour follows the filament(s) until you type another.
+  const colourOf = (id: number | null) => options.filaments.find((f) => f.id === id)?.color ?? null;
+  const autoColour =
+    filamentColourName(showParts ? partLines.map((l) => colourOf(l.filamentId)) : [filament?.color ?? null]) ?? "";
+  const [typedColour, setTypedColour] = useState<string | undefined>(undefined);
+  const colour = typedColour ?? autoColour;
 
   const estimate =
     recipe && printer && (showParts ? partsGrams > 0 : filament) && recipe.estimatedSeconds && recipe.plateGrams > 0
@@ -558,6 +566,20 @@ export function StartForm({
                 </Button>
               </>
             )}
+
+            <ColourField
+              name="colour"
+              label="Colour of the pieces"
+              value={colour}
+              onChange={setTypedColour}
+              placeholder="No colour"
+              suggestions={[autoColour, ...options.filaments.map((f) => f.color ?? "")]}
+              hint={
+                typedColour === undefined
+                  ? "From the filament. Finished pieces go to stock in this colour."
+                  : "Finished pieces go to stock in this colour. Empty = no colour."
+              }
+            />
 
             {recipe && printer
               ? mismatch(recipe, printer).map((m) => (

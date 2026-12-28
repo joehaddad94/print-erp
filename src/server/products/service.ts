@@ -1,3 +1,4 @@
+import { colourStockName } from "@/lib/colour";
 import { and, asc, eq, isNotNull, isNull, ne, notInArray, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
@@ -154,9 +155,18 @@ async function syncStockType(tx: Tx, productId: number, kind: Kind, userId?: num
 export async function syncStockName(tx: Tx, productId: number, userId?: number) {
   const [p] = await tx.select().from(products).where(eq(products.id, productId));
   if (!p) return;
-  const items = await tx.select({ id: stockItems.id }).from(stockItems).where(eq(stockItems.productId, productId));
+  const items = await tx
+    .select({ id: stockItems.id, color: stockItems.color })
+    .from(stockItems)
+    .where(eq(stockItems.productId, productId));
   for (const s of items)
-    await updateLogged(tx, stockItems, s.id, { name: productLabel(p) }, { userId, reason: "Its product was renamed" });
+    await updateLogged(
+      tx,
+      stockItems,
+      s.id,
+      { name: colourStockName(productLabel(p), s.color) },
+      { userId, reason: "Its product was renamed" },
+    );
 }
 
 /**
@@ -244,8 +254,10 @@ export async function productDeleteCheck(db: Db | Tx, id: number) {
         ),
       ),
   ]);
-  const onHand = Number(stock[0]?.onHand ?? 0);
-  const avg = stock[0]?.avg == null ? null : Number(stock[0].avg);
+  // Every colour of it together (Dec 28).
+  const onHand = stock.reduce((n, x) => n + Number(x.onHand ?? 0), 0);
+  const value = stock.reduce((n, x) => n + Math.max(0, Number(x.onHand ?? 0)) * Number(x.avg ?? 0), 0);
+  const avg = stock.some((x) => x.avg != null) && onHand > 0 ? value / onHand : null;
   const blockers: string[] = [];
   for (const o of open)
     blockers.push(

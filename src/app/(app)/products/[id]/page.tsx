@@ -1,5 +1,8 @@
 import { notFound } from "next/navigation";
 import { PartsPanel } from "@/components/products/parts-panel";
+import { ColourName, MoveColourForm } from "@/components/products/colour-stock";
+import { moveColourAction } from "@/server/stock/actions";
+import { filamentColourNames } from "@/server/stock/colours";
 import { Icon } from "@/components/shell/icons";
 import {
   Badge,
@@ -36,11 +39,12 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
   const error = (await searchParams).error;
   const p = Number.isInteger(id) ? await productDetail(db(), id) : null;
   if (!p) notFound();
-  const [packaging, activity, all, check] = await Promise.all([
+  const [packaging, activity, all, check, filamentColours] = await Promise.all([
     packagingOptions(db()),
-    productActivity(db(), id, p.stockItemId),
+    productActivity(db(), id),
     productTable(db()),
     owner ? productDeleteCheck(db(), id) : null,
+    filamentColourNames(db()),
   ]);
   const t = TYPE[p.type];
   const current = p.printedBy.find((r) => r.isCurrent);
@@ -169,6 +173,44 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
       />
       <div className="grid items-start gap-5 lg:grid-detail">
         <div className="flex min-w-0 flex-col gap-5">
+          {p.colours.length ? (
+            <Panel title="Stock by colour" titleId="stock-by-colour" count={p.colours.length} flush>
+              <DataTable
+                id="stock-by-colour-table"
+                label="Stock by colour"
+                rows={p.colours}
+                rowKey={(b) => b.stockItemId}
+                columns={[
+                  { key: "colour", header: "Colour", cell: (b) => <ColourName colour={b.colour} /> },
+                  { key: "onHand", header: "In stock", numeric: true, cell: (b) => String(b.onHand) },
+                  {
+                    key: "reserved",
+                    header: "Reserved",
+                    numeric: true,
+                    cell: (b) => (b.reserved > 0 ? String(b.reserved) : "—"),
+                  },
+                ]}
+                phoneRow={(b) => ({
+                  title: <ColourName colour={b.colour} />,
+                  subtitle: b.reserved > 0 ? `${b.reserved} reserved` : undefined,
+                  trailing: `${b.onHand} in stock`,
+                })}
+              />
+              <p className="border-t border-border px-4 py-2.5 text-xs text-ink-muted">
+                Prints go to stock in the colour picked at Start print. &ldquo;No colour&rdquo; is stock from before
+                colours; orders for any colour reserve it first.
+              </p>
+              {owner ? (
+                <div className="border-t border-border px-4 py-3">
+                  <MoveColourForm
+                    action={moveColourAction.bind(null, id)}
+                    buckets={p.colours}
+                    suggestions={[...p.colours.map((b) => b.colour ?? ""), ...filamentColours]}
+                  />
+                </div>
+              ) : null}
+            </Panel>
+          ) : null}
           {p.type !== "assembled" ? (
             <Panel title="Printed by" titleId="printed-by" count={p.printedBy.length} flush>
               {p.printedBy.length ? (
@@ -232,12 +274,14 @@ export default async function ProductPage({ params, searchParams }: PageProps<"/
                 columns={[
                   { key: "order", header: "Order", cell: (o) => `#${o.orderId}` },
                   { key: "customer", header: "Customer", cell: (o) => o.customer ?? "—" },
+                  { key: "colour", header: "Colour", cell: (o) => o.colour ?? "Any" },
                   { key: "due", header: "Due", cell: (o) => shortDate(o.dueOn) },
                   { key: "reserved", header: "Reserved", numeric: true, cell: (o) => `${o.reserved} of ${o.quantity}` },
                 ]}
                 phoneRow={(o) => ({
                   title: `#${o.orderId}${o.customer ? ` · ${o.customer}` : ""}`,
-                  subtitle: o.dueOn ? `due ${shortDate(o.dueOn)}` : undefined,
+                  subtitle:
+                    [o.colour, o.dueOn ? `due ${shortDate(o.dueOn)}` : null].filter(Boolean).join(" · ") || undefined,
                   trailing: `${o.reserved} of ${o.quantity}`,
                 })}
               />

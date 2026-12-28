@@ -45,10 +45,14 @@ export default async function StockPage({ searchParams }: PageProps<"/stock">) {
   const low = (s: Row) => isLow(s, defs.lowFilamentG);
   const picked = GROUPS.find((g) => g.key === sp.show)?.key;
 
+  // Dec 28: a product in several colours has a row per colour; its stock from before colours says so.
+  const coloured = new Set(rows.filter((r) => r.productId != null && r.color != null).map((r) => r.productId));
+  const noColour = (s: Row) => s.productId != null && s.color == null && coloured.has(s.productId);
   const name = (s: Row) => (
     <span className="flex items-center gap-2">
-      {s.type === "filament" ? <Swatch color={s.color} /> : null}
+      {s.type === "filament" || s.color ? <Swatch color={s.color} /> : null}
       <span className="font-medium">{s.name}</span>
+      {noColour(s) ? <span className="text-ink-muted">· No colour</span> : null}
     </span>
   );
   const pieceColumns = (item: string): Column<Row>[] => [
@@ -129,8 +133,9 @@ export default async function StockPage({ searchParams }: PageProps<"/stock">) {
               phoneRow={(s) => ({
                 title: (
                   <span className="flex items-center gap-2">
-                    {s.type === "filament" ? <Swatch color={s.color} /> : null}
+                    {s.type === "filament" || s.color ? <Swatch color={s.color} /> : null}
                     {s.name}
+                    {noColour(s) ? <span className="font-normal text-ink-muted">· No colour</span> : null}
                   </span>
                 ),
                 subtitle: pieces ? (s.avgCostUsd == null ? undefined : `${usd(s.avgCostUsd)} each`) : avg(s),

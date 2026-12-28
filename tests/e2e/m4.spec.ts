@@ -309,11 +309,13 @@ test("Change a print's product and delete a print (Dec 3)", async ({ page }, inf
   await page.getByRole("combobox", { name: /goes to stock as/ }).selectOption({ label: otherProduct });
   await checkPage(page);
   await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: new RegExp(`^${otherProduct} ×1$`) })).toBeVisible();
+  // The title names the pieces' colour too (Dec 28): "<product> · <filament colour> ×1".
+  await expect(page.getByRole("heading", { level: 1, name: new RegExp(`^${otherProduct}( · .+)? ×1$`) })).toBeVisible();
 
   await page.getByRole("button", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: `Delete print #${id}?` });
-  await expect(dialog).toContainText(`1 piece of ${otherProduct} come out of stock`);
+  await expect(dialog).toContainText(`1 piece of ${otherProduct}`);
+  await expect(dialog).toContainText("come out of stock");
   await dialog.getByRole("button", { name: "Delete print" }).click();
   await expect(page).toHaveURL(/\/prints\?deleted=1$/);
   await expect(page.getByRole("status")).toContainText("Print deleted");

@@ -1,29 +1,33 @@
-import { and, asc, desc, eq, getTableName, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import {
   adjustments,
   editLog,
   machines,
-  orderItems,
-  orders,
   printJobFilaments,
   printJobItems,
   printJobs,
   products,
   recipeItems,
   recipes,
-  stockAvailable,
   stockItems,
   stockMovements,
 } from "@/db/schema";
 import { NEW_PRINT_FAILURE_METHOD, labourMinutesPerPiece, machineCostPerHour, type MissingInput } from "@/lib/cost";
 import { lastEdited, softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
-import { allocate } from "@/server/orders/allocate";
+import { allocate, fitColourReservations } from "@/server/orders/allocate";
 import { isLow } from "@/lib/filament";
 import { appDefaults, currentSettings } from "@/server/settings/service";
 import { currentAverage, onHand, recordMovement, replayAverages } from "@/server/stock/ledger";
-import { stockItemOf } from "@/server/stock/items";
+import {
+  cleanColour,
+  colourBuckets,
+  colourItem,
+  filamentColourName,
+  productTotals,
+  sameColour,
+} from "@/server/stock/colours";
 import type { ImportInput } from "@/server/recipes/schema";
 import { setProductKind } from "@/server/products/service";
 import {
@@ -151,7 +155,7 @@ export async function listJobs(db: Db) {
       grams: sql<number>`(select coalesce(sum(f.grams_used), 0)::float8 from print_job_filaments f
         where f.print_job_id = "print_jobs"."id" and f.deleted_at is null)`,
       itemsText: sql<string | null>`(select string_agg(case when p.variant is null then p.name
-          else p.name || ' (' || p.variant || ')' end, ', ' order by i.id)
+          else p.name || ' (' || p.variant || ')' end || coalesce(' · ' || i.color, ''), ', ' order by i.id)
         from print_job_items i join products p on p.id = i.product_id
         where i.print_job_id = "print_jobs"."id" and i.deleted_at is null)`,
       itemCount: sql<number>`(select count(*)::int from print_job_items i
@@ -275,6 +279,7 @@ export async function filamentChoices(db: Db) {
         id: stockItems.id,
         name: stockItems.name,
         material: stockItems.material,
+        color: stockItems.color,
         reorderLevel: stockItems.reorderLevel,
       })
       .from(stockItems)
@@ -330,6 +335,11 @@ export type StartInput = {
   againOf?: number | null;
   /** Product or part per item on the plate (Dec 15), by product id: changes the item itself. */
   kinds?: Record<number, "product" | "part">;
+  /**
+   * Colour of the pieces (Dec 28), one for the plate: the stock they go to at Finish. Left out =
+   * the filaments' colours ("Black + Red"); "" = no colour.
+   */
+  colour?: string | null;
   userId?: number;
 };
 
@@ -417,6 +427,13 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
       if (f?.type !== "filament") throw new PrintError("Choose a filament.");
     }
 
+    const colour =
+      input.colour === undefined
+        ? await filamentColours(
+            tx,
+            split.map((x) => x.filamentId),
+          )
+        : cleanColour(input.colour);
     const live = await liveInputs(tx);
     const totalPieces = items.reduce((t, i) => t + i.qtyOnPlate, 0);
     const [job] = await tx
@@ -452,6 +469,7 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
         printJobId: job!.id,
         productId: i.productId,
         qtyPlanned: i.qtyOnPlate,
+        color: colour,
         gramsPerPiece: i.gramsPerPiece,
         labourMinutesPerUnit: labourMinutesPerPiece(r.labourMinutes, totalPieces),
       })),
@@ -468,6 +486,16 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
     if (input.againOf != null) await clearPlatesLeft(tx, input.againOf);
     return job!.id;
   }
+}
+
+/** The pieces' colour from the filaments used, in print order: "Black", "Black + Red" (Dec 28). */
+async function filamentColours(tx: Tx, filamentIds: number[]): Promise<string | null> {
+  if (!filamentIds.length) return null;
+  const rows = await tx
+    .select({ id: stockItems.id, color: stockItems.color })
+    .from(stockItems)
+    .where(inArray(stockItems.id, filamentIds));
+  return filamentColourName(filamentIds.map((id) => rows.find((r) => r.id === id)?.color ?? null));
 }
 
 /** Plates still to print after this job (Start "Plates", Dec 15); 0 when none. */
@@ -592,6 +620,25 @@ export type PrintAgain = NonNullable<Awaited<ReturnType<typeof printAgain>>>;
 
 export type Job = NonNullable<Awaited<ReturnType<typeof getJob>>>;
 
+/** Colours Finish and Edit offer per product (Dec 28): the print's own, its filaments', the product's. */
+export async function jobColourChoices(db: Db, job: Job): Promise<Record<number, string[]>> {
+  const fil = await db
+    .select({ color: stockItems.color })
+    .from(stockItems)
+    .where(inArray(stockItems.id, job.filaments.length ? job.filaments.map((f) => f.line.filamentId) : [-1]));
+  const out: Record<number, string[]> = {};
+  for (const i of job.items) {
+    if (out[i.line.productId]) continue;
+    const own = (await colourBuckets(db, i.line.productId)).map((b) => b.colour);
+    const all = [i.line.color, filamentColourName(fil.map((f) => f.color)), ...fil.map((f) => f.color), ...own];
+    const seen = new Set<string>();
+    out[i.line.productId] = all.filter(
+      (c): c is string => !!c && !seen.has(c.toLowerCase()) && !!seen.add(c.toLowerCase()),
+    );
+  }
+  return out;
+}
+
 /** Planned grams per filament line, before stopped-at % (what Start put in grams_used). */
 function plannedGrams(job: Job, lineId: number): number {
   const plate = (job.recipeOverrides?.gramsOverride as number | null | undefined) ?? job.recipe.totalGrams ?? 0;
@@ -634,23 +681,13 @@ export type FinishFormInput = {
   weighed: Record<number, number | null>;
   /** Edit only: the product each plate line goes to stock as (line id → product id), when changed. */
   products?: Record<number, number>;
+  /** Colour per plate line (line id → colour, "" = no colour), when changed (Dec 28). */
+  colours?: Record<number, string | null>;
 };
 
-/** Finished stock item for a product or part, created on first use. */
-async function productStockItem(tx: Tx, productId: number): Promise<number> {
-  const existing = await stockItemOf(tx, productId);
-  if (existing) return existing;
-  const [p] = await tx.select().from(products).where(eq(products.id, productId));
-  const [row] = await tx
-    .insert(stockItems)
-    .values({
-      name: p!.variant ? `${p!.name} (${p!.variant})` : p!.name,
-      type: p!.kind === "part" ? "printed_part" : "finished_product",
-      unit: "pieces",
-      productId,
-    })
-    .returning({ id: stockItems.id });
-  return row!.id;
+/** Finished stock item for a product or part in the pieces' colour (Dec 28), created on first use. */
+async function productStockItem(tx: Tx, line: { productId: number; color: string | null }): Promise<number> {
+  return (await colourItem(tx, line.productId, line.color))!;
 }
 
 /**
@@ -678,6 +715,14 @@ export async function finishJob(db: Db, jobId: number, input: FinishFormInput, n
       const avg = await currentAverage(tx, f.line.filamentId);
       if (avg != null)
         await tx.update(printJobFilaments).set({ costPerGramUsd: avg }).where(eq(printJobFilaments.id, f.line.id));
+    }
+    for (const line of job.items) {
+      const c = input.colours?.[line.line.id];
+      if (c === undefined || sameColour(c, line.line.color)) continue;
+      await tx
+        .update(printJobItems)
+        .set({ color: cleanColour(c) })
+        .where(eq(printJobItems.id, line.line.id));
     }
     job = (await getJob(tx, jobId))!;
 
@@ -741,7 +786,7 @@ async function writeLines(tx: Tx, job: Job, result: Extract<FinishResult, { comp
       .where(eq(printJobItems.id, it.id));
     if (it.good > 0 && it.unitCost != null)
       await recordMovement(tx, {
-        stockItemId: await productStockItem(tx, line.line.productId),
+        stockItemId: await productStockItem(tx, line.line),
         amount: it.good,
         reason: "print",
         movedAt: at,
@@ -847,6 +892,7 @@ export async function logCopies(db: Db, jobId: number, copies: number): Promise<
             printJobId: copy!.id,
             productId: i.line.productId,
             qtyPlanned: i.line.qtyPlanned,
+            color: i.line.color,
             qtyGood: i.line.qtyGood,
             gramsPerPiece: i.line.gramsPerPiece,
             gramsShare: i.line.gramsShare,
@@ -857,7 +903,7 @@ export async function logCopies(db: Db, jobId: number, copies: number): Promise<
           })
           .returning({ id: printJobItems.id });
         if ((i.line.qtyGood ?? 0) > 0 && i.line.unitCostUsd != null) {
-          const stockItemId = await productStockItem(tx, i.line.productId);
+          const stockItemId = await productStockItem(tx, i.line);
           await recordMovement(tx, {
             stockItemId,
             amount: i.line.qtyGood!,
@@ -903,10 +949,18 @@ export async function editFinishedJob(db: Db, jobId: number, input: FinishFormIn
         .from(products)
         .where(and(eq(products.id, to), isNull(products.deletedAt)));
       if (!p) throw new PrintError("That product no longer exists. Pick another.");
-      touched.add(await productStockItem(tx, line.line.productId));
+      touched.add(await productStockItem(tx, line.line));
       await updateLogged(tx, printJobItems, line.line.id, { productId: to }, log);
       line.line.productId = to;
       affected.add(to);
+    }
+    // Another colour: the good pieces move to the product's stock in that colour (Dec 28).
+    for (const line of job.items) {
+      const c = input.colours?.[line.line.id];
+      if (c === undefined || sameColour(c, line.line.color)) continue;
+      touched.add(await productStockItem(tx, line.line));
+      await updateLogged(tx, printJobItems, line.line.id, { color: cleanColour(c) }, log);
+      line.line.color = cleanColour(c);
     }
     await updateLogged(
       tx,
@@ -950,7 +1004,7 @@ export async function editFinishedJob(db: Db, jobId: number, input: FinishFormIn
         },
         log,
       );
-      const stockId = await productStockItem(tx, line.line.productId);
+      const stockId = await productStockItem(tx, line.line);
       await syncMovement(
         tx,
         { printJobItemId: it.id },
@@ -964,45 +1018,10 @@ export async function editFinishedJob(db: Db, jobId: number, input: FinishFormIn
       touched.add(stockId);
     }
     for (const id of touched) await replayAverages(tx, id);
-    for (const productId of affected) await fitReservations(tx, productId, userId);
+    for (const productId of affected) await fitColourReservations(tx, productId, userId);
     for (const productId of affected) await allocate(tx, productId, userId);
     return result;
   });
-}
-
-/**
- * After stock of a product went down (an edit, a delete): if more pieces are reserved than are on
- * hand, take reservations back from the orders due last, so those orders show "need to print" again.
- */
-async function fitReservations(tx: Tx, productId: number, userId?: number) {
-  const [s] = await tx
-    .select({ id: stockItems.id })
-    .from(stockItems)
-    .where(and(eq(stockItems.productId, productId), isNull(stockItems.deletedAt)));
-  if (!s) return;
-  await tx.execute(sql`select pg_advisory_xact_lock(${s.id})`);
-  const [a] = await tx.select().from(stockAvailable).where(eq(stockAvailable.stockItemId, s.id));
-  let over = Math.ceil(Math.min(a?.reserved ?? 0, -(a?.available ?? 0)));
-  if (over <= 0) return;
-  const lines = await tx
-    .select({ id: orderItems.id, qtyReserved: orderItems.qtyReserved })
-    .from(orderItems)
-    .innerJoin(orders, eq(orders.id, orderItems.orderId))
-    .where(
-      and(
-        eq(orderItems.productId, productId),
-        isNull(orderItems.deletedAt),
-        isNull(orders.deletedAt),
-        gt(orderItems.qtyReserved, 0),
-      ),
-    )
-    .orderBy(sql`${orders.dueOn} desc nulls first`, desc(orders.id), desc(orderItems.id));
-  for (const l of lines) {
-    if (over <= 0) break;
-    const back = Math.min(over, l.qtyReserved);
-    await updateLogged(tx, orderItems, l.id, { qtyReserved: l.qtyReserved - back }, { userId, reason: "release" });
-    over -= back;
-  }
 }
 
 /**
@@ -1016,18 +1035,17 @@ export async function printStockImpact(db: Db, jobId: number) {
   for (const i of job.items) {
     const added = i.line.qtyGood ?? 0;
     if (added <= 0) continue;
-    const [s] = await db
-      .select({ onHand: stockAvailable.onHand, reserved: stockAvailable.reserved })
-      .from(stockAvailable)
-      .innerJoin(stockItems, eq(stockItems.id, stockAvailable.stockItemId))
-      .where(and(eq(stockItems.productId, i.line.productId), isNull(stockItems.deletedAt)));
-    const onHandNow = Number(s?.onHand ?? 0);
+    const b = (await colourBuckets(db, i.line.productId)).find((x) => sameColour(x.colour, i.line.color));
+    const t = await productTotals(db, i.line.productId);
+    const onHandNow = Number(b?.onHand ?? 0);
+    const label = i.productVariant ? `${i.productName} (${i.productVariant})` : i.productName;
     out.push({
       productId: i.line.productId,
-      name: i.productVariant ? `${i.productName} (${i.productVariant})` : i.productName,
+      name: i.line.color ? `${label} · ${i.line.color}` : label,
       added,
       onHand: onHandNow,
-      reserved: Number(s?.reserved ?? 0),
+      // Reserved pieces of the product that these could be holding (its colour, or any colour).
+      reserved: Math.min(t.reserved, Math.max(0, onHandNow)),
       gone: Math.max(0, added - Math.max(0, onHandNow)),
     });
   }
@@ -1056,7 +1074,7 @@ export async function deleteJob(db: Db, jobId: number, userId?: number, now = ne
     await softDeleteLogged(tx, printJobs, jobId, log);
     for (const id of new Set(moves.map((m) => m.stockItemId))) await replayAverages(tx, id);
     for (const productId of new Set(job.items.map((l) => l.line.productId)))
-      await fitReservations(tx, productId, userId);
+      await fitColourReservations(tx, productId, userId);
   });
 }
 

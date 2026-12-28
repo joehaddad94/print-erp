@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import {
+  adjustments,
   customers,
   editLog,
   orderItems,
@@ -12,8 +13,11 @@ import {
   recipes,
   stockItems,
   stockMovements,
+  productStock,
+  stockAvailable,
 } from "@/db/schema";
 import { costInputs } from "@/server/calculator/service";
+import { colourBuckets } from "@/server/stock/colours";
 import { lastEdited } from "@/server/edits/engine";
 import { recipeEstimate } from "@/server/recipes/estimate";
 
@@ -40,20 +44,10 @@ export async function productTable(db: Db) {
       >`(select ac.avg_unit_cost_usd from stock_average_cost ac where ac.stock_item_id = ${products.packagingItemId})`.mapWith(
         (v) => (v == null ? null : Number(v)),
       ),
-      stockItemId: stockItems.id,
-      avgCostUsd: sql<
-        number | null
-      >`(select ac.avg_unit_cost_usd from stock_average_cost ac where ac.stock_item_id = ${stockItems.id})`.mapWith(
-        (v) => (v == null ? null : Number(v)),
-      ),
-      onHand:
-        sql<number>`coalesce((select sa.on_hand from stock_available sa where sa.stock_item_id = ${stockItems.id}), 0)`.mapWith(
-          Number,
-        ),
-      reserved:
-        sql<number>`coalesce((select sa.reserved from stock_available sa where sa.stock_item_id = ${stockItems.id}), 0)`.mapWith(
-          Number,
-        ),
+      // Dec 28: every colour of the product together.
+      avgCostUsd: sql<number | null>`${productStock.avgUnitCostUsd}`.mapWith((v) => (v == null ? null : Number(v))),
+      onHand: sql<number>`coalesce(${productStock.onHand}, 0)`.mapWith(Number),
+      reserved: sql<number>`coalesce(${productStock.reserved}, 0)`.mapWith(Number),
       sold: sql<number>`coalesce((select sum(oi.quantity) from order_items oi join orders o on o.id = oi.order_id
         where oi.product_id = ${products.id} and oi.deleted_at is null and o.deleted_at is null and o.status = 'delivered'), 0)`.mapWith(
         Number,
@@ -77,7 +71,7 @@ export async function productTable(db: Db) {
       ),
     })
     .from(products)
-    .leftJoin(stockItems, and(eq(stockItems.productId, products.id), isNull(stockItems.deletedAt)))
+    .leftJoin(productStock, eq(productStock.productId, products.id))
     .where(isNull(products.deletedAt))
     .orderBy(products.name, products.variant);
   const edited = await lastEdited(
@@ -133,6 +127,7 @@ export async function productDetail(db: Db, id: number) {
         dueOn: orders.dueOn,
         quantity: orderItems.quantity,
         reserved: orderItems.qtyReserved,
+        colour: orderItems.color,
       })
       .from(orderItems)
       .innerJoin(orders, eq(orders.id, orderItems.orderId))
@@ -173,8 +168,11 @@ export async function productDetail(db: Db, id: number) {
     return { ...r, perPieceUsd: k >= 0 ? (est.perPiece[k] ?? null) : null };
   });
   const partRows = all.filter((p) => parts.some((x) => x.partId === p.id));
+  const colours = await colourBuckets(db, id);
   return {
     ...row,
+    /** Stock per colour (Dec 28); `reserved` counts lines for that colour, or "any colour" on no colour. */
+    colours,
     printedBy: recipesOut,
     reservedFor,
     parts: parts.map((x) => ({ ...x, part: partRows.find((p) => p.id === x.partId) ?? null })),
@@ -193,39 +191,31 @@ const money = (v: unknown) => (v == null || v === "" ? "—" : `$${Number(v).toF
 const plain = (v: unknown) => (v == null || v === "" ? "—" : String(v));
 const signed = (n: number) => (n > 0 ? `+${n}` : `−${Math.abs(n)}`);
 
-type MoveRow = {
-  id: number;
-  amount: number;
-  reason: string;
-  movedAt: Date;
-  printJobId: number | null;
-  unitCostUsd: number | null;
-  orderId: number | null;
-};
-
 /**
  * Product page History (prototype): stock in and out of this product plus changes to its details,
  * newest first. Edits come from the edit log (D13), quantities from stock movements.
  */
-export async function productActivity(db: Db, productId: number, stockItemId: number | null, limit = 12) {
+export async function productActivity(db: Db, productId: number, limit = 12) {
   const [moves, edits, packaging] = await Promise.all([
-    stockItemId == null
-      ? Promise.resolve([] as MoveRow[])
-      : db
-          .select({
-            id: stockMovements.id,
-            amount: stockMovements.amount,
-            reason: stockMovements.reason,
-            movedAt: stockMovements.movedAt,
-            printJobId: stockMovements.printJobId,
-            unitCostUsd: stockMovements.unitCostUsd,
-            orderId: orderItems.orderId,
-          })
-          .from(stockMovements)
-          .leftJoin(orderItems, eq(orderItems.id, stockMovements.orderItemId))
-          .where(and(eq(stockMovements.stockItemId, stockItemId), isNull(stockMovements.deletedAt)))
-          .orderBy(desc(stockMovements.movedAt), desc(stockMovements.id))
-          .limit(limit),
+    db
+      .select({
+        colour: stockItems.color,
+        why: adjustments.reason,
+        id: stockMovements.id,
+        amount: stockMovements.amount,
+        reason: stockMovements.reason,
+        movedAt: stockMovements.movedAt,
+        printJobId: stockMovements.printJobId,
+        unitCostUsd: stockMovements.unitCostUsd,
+        orderId: orderItems.orderId,
+      })
+      .from(stockMovements)
+      .innerJoin(stockItems, eq(stockItems.id, stockMovements.stockItemId))
+      .leftJoin(orderItems, eq(orderItems.id, stockMovements.orderItemId))
+      .leftJoin(adjustments, eq(adjustments.id, stockMovements.adjustmentId))
+      .where(and(eq(stockItems.productId, productId), isNull(stockMovements.deletedAt)))
+      .orderBy(desc(stockMovements.movedAt), desc(stockMovements.id))
+      .limit(limit),
     db
       .select()
       .from(editLog)
@@ -252,8 +242,10 @@ export async function productActivity(db: Db, productId: number, stockItemId: nu
                 ? `${signed(n)} bought${each}`
                 : m.reason === "waste"
                   ? `${signed(n)} written off`
-                  : `${signed(n)} stock adjusted`;
-    out.push({ id: `m${m.id}`, at: m.movedAt, text });
+                  : m.why?.startsWith("Colour changed")
+                    ? `${signed(n)} ${m.why.charAt(0).toLowerCase()}${m.why.slice(1)}`
+                    : `${signed(n)} stock adjusted`;
+    out.push({ id: `m${m.id}`, at: m.movedAt, text: m.colour ? `${text} · ${m.colour}` : text });
   }
   for (const e of edits) {
     const label = FIELD_LABELS[e.field] ?? e.field.replace(/_/g, " ");
@@ -262,4 +254,28 @@ export async function productActivity(db: Db, productId: number, stockItemId: nu
     out.push({ id: `e${e.id}`, at: e.editedAt, text });
   }
   return out.sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, limit);
+}
+
+/** Every product's stock per colour (Dec 28), for pickers: colour, on hand, free for that colour. */
+export async function colourStockByProduct(db: Db) {
+  const rows = await db
+    .select({
+      productId: stockItems.productId,
+      colour: stockItems.color,
+      onHand: sql<number>`coalesce(${stockAvailable.onHand}, 0)`.mapWith(Number),
+      reserved: sql<number>`coalesce(${stockAvailable.reserved}, 0)`.mapWith(Number),
+    })
+    .from(stockItems)
+    .leftJoin(stockAvailable, eq(stockAvailable.stockItemId, stockItems.id))
+    .where(
+      and(isNull(stockItems.deletedAt), sql`${stockItems.productId} is not null`, sql`${stockItems.color} is not null`),
+    )
+    .orderBy(sql`lower(${stockItems.color})`);
+  const out = new Map<number, { colour: string; onHand: number; free: number }[]>();
+  for (const r of rows) {
+    const list = out.get(r.productId!) ?? [];
+    list.push({ colour: r.colour!, onHand: r.onHand, free: Math.max(0, r.onHand - r.reserved) });
+    out.set(r.productId!, list);
+  }
+  return out;
 }

@@ -84,6 +84,8 @@ export async function startPrintAction(_prev: FormState, fd: FormData): Promise<
   const kinds: Record<number, "product" | "part"> = {};
   for (const [k, v] of Object.entries(values))
     if (k.startsWith("kind-") && (v === "product" || v === "part")) kinds[Number(k.slice(5))] = v;
+  // Colour of the pieces (Dec 28): sent by the form; "" = no colour.
+  const colour = "colour" in values ? values.colour!.slice(0, 60) : undefined;
   try {
     if (recipeImport) {
       const v = validate(startFromFileSchema, values);
@@ -101,11 +103,11 @@ export async function startPrintAction(_prev: FormState, fd: FormData): Promise<
         const fieldErrors = Object.fromEntries(Object.entries(p.fieldErrors).map(([k, m]) => [`recipe.${k}`, m]));
         return { ...failure(values, p.error), fieldErrors };
       }
-      await startJobFromFile(db(), { recipe: recipe.data, start: { ...v.data, userId: user.id } });
+      await startJobFromFile(db(), { recipe: recipe.data, start: { ...v.data, colour, userId: user.id } });
     } else {
       const v = validate(startSchema, values);
       if (!v.ok) return v.state;
-      await startJob(db(), { ...v.data, kinds, userId: user.id });
+      await startJob(db(), { ...v.data, kinds, colour, userId: user.id });
     }
   } catch (e) {
     const state = failure(
@@ -139,7 +141,10 @@ function parseFinish(
   const good: Record<number, number> = {};
   const weighed: Record<number, number | null> = {};
   const products: Record<number, number> = {};
+  const colours: Record<number, string | null> = {};
   for (const [k, raw] of Object.entries(values)) {
+    // Colour per plate line (Dec 28): "colour-<lineId>", "" = no colour.
+    if (k.startsWith("colour-")) colours[Number(k.slice(7))] = raw.trim().slice(0, 60) || null;
     const text = raw.replace(/,/g, "").trim();
     if (k.startsWith("good-")) {
       const n = Number(text);
@@ -159,7 +164,7 @@ function parseFinish(
   }
   if (!v.ok || Object.keys(fieldErrors).length)
     return { ok: false, state: { fieldErrors, values, version: Date.now() } };
-  return { ok: true, data: { ...v.data, good, weighed, products } };
+  return { ok: true, data: { ...v.data, good, weighed, products, colours } };
 }
 
 export async function finishPrintAction(id: number, _prev: FormState, fd: FormData): Promise<FormState> {

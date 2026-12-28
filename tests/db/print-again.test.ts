@@ -194,7 +194,7 @@ describe("Log again ×N and plates (Joe, Dec 15)", () => {
     await finishJob(db, id, finishInput((await getJob(db, id))!));
     const original = (await getJob(db, id))!;
     const product = original.items[0]!.line.productId;
-    const stock = (await stockItemOf(db, product))!;
+    const stock = (await stockItemOf(db, product, original.items[0]!.line.color))!;
     const blackBefore = await onHand(db, black);
 
     const ids = await logCopies(db, id, 3);

@@ -75,6 +75,8 @@ export const printJobItems = pgTable(
       .notNull()
       .references(() => products.id),
     qtyPlanned: integer("qty_planned").notNull(),
+    /** Colour of the pieces (Dec 28): their stock goes to the product in this colour. Null = no colour. */
+    color: text("color"),
     qtyGood: integer("qty_good"),
     qtyFailed: integer("qty_failed").generatedAlwaysAs(sql`qty_planned - qty_good`),
     gramsPerPiece: qty("grams_per_piece").notNull(),

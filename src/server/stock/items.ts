@@ -1,8 +1,9 @@
-import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import { stockItems } from "@/db/schema";
 import { updateLogged, type Tx } from "@/server/edits/engine";
+import { colourItem } from "./colours";
 import { recordMovement } from "./ledger";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -21,17 +22,16 @@ export type NewStockItem = {
 export class StockItemError extends Error {}
 
 /**
- * A product's pieces stock item: the live one, else the one deleted with the product (Products →
- * Delete), so an old print or assembly of a deleted product moves the same stock Restore brings back.
+ * A product's pieces stock item in one colour (null = no colour): the live one, else the one
+ * deleted with the product (Products → Delete), so an old print or assembly of a deleted product
+ * moves the same stock Restore brings back.
  */
-export async function stockItemOf(tx: Db | Tx, productId: number): Promise<number | null> {
-  const [s] = await tx
-    .select({ id: stockItems.id })
-    .from(stockItems)
-    .where(eq(stockItems.productId, productId))
-    .orderBy(sql`${stockItems.deletedAt} desc nulls first`, desc(stockItems.id))
-    .limit(1);
-  return s?.id ?? null;
+export async function stockItemOf(
+  tx: Db | Tx,
+  productId: number,
+  colour: string | null = null,
+): Promise<number | null> {
+  return colourItem(tx, productId, colour, { create: false });
 }
 
 /**

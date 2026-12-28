@@ -40,12 +40,17 @@ export async function assembleAction(_p: FormState, fd: FormData): Promise<FormS
       assemblyMinutesPerUnit: f.optionalNumber("the minutes", { min: 0 }),
       assembledOn: f.date("the date"),
       notes: f.optionalText(),
+      colour: f.optionalText(60),
     }),
     values,
   );
   if (!v.ok) return v.state;
+  // Colour of each part used (Dec 28): "partColour-<partId>", "" = no colour.
+  const partColours: Record<number, string | null> = {};
+  for (const [k, raw] of Object.entries(values))
+    if (k.startsWith("partColour-")) partColours[Number(k.slice(11))] = raw.trim() || null;
   try {
-    await assemble(db(), v.data);
+    await assemble(db(), { ...v.data, partColours });
   } catch (e) {
     return failure(values, e instanceof AssemblyError ? e.message : "Couldn't save. Nothing was recorded. Try again.");
   }
