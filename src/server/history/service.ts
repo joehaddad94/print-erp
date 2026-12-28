@@ -19,7 +19,7 @@ import {
 import { updateLogged } from "@/server/edits/engine";
 import { currentSettings, setSetting } from "@/server/settings/service";
 import { restoreDeletedJob } from "@/server/printing/service";
-import { restoreProductStock } from "@/server/products/service";
+import { restoreProductStock, syncStockName } from "@/server/products/service";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -140,6 +140,10 @@ const FIELD_LABELS: Record<string, string> = {
   failure_allowance_pct: "Failure allowance",
   failure_actual_after_prints: "Use actual failures after",
   deleted_at: "Deleted",
+  material: "Material",
+  color: "Colour",
+  reorder_level: "Warn me below",
+  empty_spool_weight_g: "Empty spool weight",
   password: "Password",
 };
 export const fieldLabel = (f: string) => FIELD_LABELS[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, " ");
@@ -289,6 +293,8 @@ export async function restoreChange(db: Db, logId: number, userId: number): Prom
     if (norm(row[key]) !== norm(log.newValue))
       return { ok: false, error: "This was changed again since. Restore the newer change instead." };
     await updateLogged(tx, table, log.rowId, { [key]: log.oldValue } as never, { userId, reason });
+    if (log.tableName === "products" && (key === "name" || key === "variant"))
+      await syncStockName(tx, log.rowId, userId);
     return { ok: true };
   });
 }

@@ -1,8 +1,8 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import { stockItems } from "@/db/schema";
-import type { Tx } from "@/server/edits/engine";
+import { updateLogged, type Tx } from "@/server/edits/engine";
 import { recordMovement } from "./ledger";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -68,5 +68,54 @@ export async function createStockItem(db: Db, i: NewStockItem) {
       });
     }
     return { id: item!.id, name };
+  });
+}
+
+export type StockItemEdit = {
+  /** Filament: what it is. Its name is always material + colour (D23). */
+  material: string | null;
+  color: string | null;
+  /** Packaging and other stock: the name itself. */
+  name: string | null;
+  reorderLevel: number | null;
+  emptySpoolWeightG: number | null;
+};
+
+/**
+ * Edit a filament or packaging/other item (Dec 28). Everything refers to the item by id, so past
+ * prints, purchases and costs keep pointing at it and show the new name. Finished products and parts
+ * take their name from the product: rename those on the product page.
+ */
+export async function updateStockItem(db: Db, id: number, i: StockItemEdit, userId?: number) {
+  return db.transaction(async (tx) => {
+    const [item] = await tx.select().from(stockItems).where(eq(stockItems.id, id)).for("update");
+    if (!item || item.deletedAt) throw new StockItemError("That stock item no longer exists.");
+    if (item.productId != null)
+      throw new StockItemError("This item is named after its product. Rename it on the product page.");
+    const filament = item.type === "filament";
+    const clean = (s: string | null) => (s ?? "").replace(/\s+/g, " ").trim();
+    const name = filament ? clean(`${i.material} ${i.color}`) : clean(i.name);
+    const [dup] = await tx
+      .select({ id: stockItems.id })
+      .from(stockItems)
+      .where(and(isNull(stockItems.deletedAt), ne(stockItems.id, id), sql`lower(${stockItems.name}) = lower(${name})`))
+      .limit(1);
+    if (dup) throw new StockItemError(`“${name}” is already in stock.`);
+    await updateLogged(
+      tx,
+      stockItems,
+      id,
+      filament
+        ? {
+            name,
+            material: clean(i.material),
+            color: clean(i.color),
+            reorderLevel: i.reorderLevel,
+            emptySpoolWeightG: i.emptySpoolWeightG,
+          }
+        : { name, reorderLevel: i.reorderLevel },
+      { userId },
+    );
+    return { name };
   });
 }
