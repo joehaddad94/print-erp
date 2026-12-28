@@ -125,7 +125,7 @@ export default async function StockPage({ searchParams }: PageProps<"/stock">) {
               columns={pieces ? pieceColumns(g.item) : supplyColumns(g.item)}
               rows={items}
               rowKey={(s) => s.id}
-              rowHref={pieces ? (s) => `/products/${s.productId}` : undefined}
+              rowHref={(s) => (pieces ? `/products/${s.productId}` : `/stock/${s.id}`)}
               phoneRow={(s) => ({
                 title: (
                   <span className="flex items-center gap-2">

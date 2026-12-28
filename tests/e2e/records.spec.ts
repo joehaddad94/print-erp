@@ -386,3 +386,44 @@ test.describe("weigh and assemble validation", () => {
     await expect(page.getByLabel("How many made")).toHaveValue("1.5");
   });
 });
+
+test.describe("stock items", () => {
+  test("filament and packaging open from Stock and can be renamed; the name is logged", async ({ page }, info) => {
+    const id = uid(info);
+    await page.goto("/stock/new");
+    await page.getByLabel("Colour").fill(`Gren ${id}`);
+    await page.getByRole("button", { name: "Create stock item" }).click();
+    await expect(page.getByText(`PLA Gren ${id} added to stock`)).toBeVisible();
+
+    await page
+      .getByRole("link", { name: `PLA Gren ${id}` })
+      .first()
+      .click();
+    await expect(page.getByRole("heading", { level: 1, name: `PLA Gren ${id}` })).toBeVisible();
+    await checkPage(page);
+    await page.getByLabel("Colour").fill(`Green ${id}`);
+    await page.getByRole("button", { name: "Save stock item" }).click();
+    await expect(page.getByText(`PLA Green ${id} saved`)).toBeVisible();
+
+    await page
+      .getByRole("link", { name: `PLA Green ${id}` })
+      .first()
+      .click();
+    await expect(page.getByRole("region", { name: "History" })).toContainText(`PLA Gren ${id}`);
+
+    await page.goto("/stock/new");
+    await page.getByRole("radio", { name: "Packaging", exact: true }).check();
+    await page.getByLabel("Name").fill(`Box ${id}`);
+    await page.getByRole("button", { name: "Create stock item" }).click();
+    await page
+      .getByRole("link", { name: `Box ${id}` })
+      .first()
+      .click();
+    await page.getByLabel("Name").fill(`PLA Green ${id}`);
+    await page.getByRole("button", { name: "Save stock item" }).click();
+    await expect(page.getByText(`“PLA Green ${id}” is already in stock.`)).toBeVisible();
+    await page.getByLabel("Name").fill(`Small box ${id}`);
+    await page.getByRole("button", { name: "Save stock item" }).click();
+    await expect(page.getByText(`Small box ${id} saved`)).toBeVisible();
+  });
+});

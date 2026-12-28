@@ -7,7 +7,7 @@ import { db } from "@/db";
 import { requireOwner, requireUser } from "@/server/auth/session";
 import { f, failure, formValues, validate, type FormState } from "@/server/form";
 import { ADJUST_REASONS, AdjustError, adjustStock } from "./adjust";
-import { createStockItem, StockItemError } from "./items";
+import { createStockItem, StockItemError, updateStockItem } from "./items";
 
 const schema = z.object({
   stockItemId: f.id("a stock item"),
@@ -73,4 +73,42 @@ export async function createStockItemAction(_p: FormState, fd: FormData): Promis
   }
   revalidatePath("/stock");
   redirect(`/stock?adjusted=${encodeURIComponent(`${name} added to stock`)}`);
+}
+
+const editItemSchema = z.object({
+  material: f.optionalText(40),
+  color: f.optionalText(60),
+  name: f.optionalText(80),
+  reorderLevel: f.optionalNumber("the warning level", { min: 0 }),
+  emptySpoolWeightG: f.optionalNumber("the empty spool weight", { min: 0 }),
+});
+
+/** Edit a filament or packaging/other stock item (Dec 28). Logged; Change history can restore it. */
+export async function saveStockItemAction(
+  id: number,
+  filament: boolean,
+  _p: FormState,
+  fd: FormData,
+): Promise<FormState> {
+  const me = await requireUser();
+  const values = formValues(fd);
+  const v = validate(
+    editItemSchema.superRefine((d, ctx) => {
+      const need = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+      if (filament) {
+        if (!d.material) need("material", "Enter the material");
+        if (!d.color) need("color", "Enter the colour");
+      } else if (!d.name) need("name", "Enter a name");
+    }),
+    values,
+  );
+  if (!v.ok) return v.state;
+  let name: string;
+  try {
+    ({ name } = await updateStockItem(db(), id, v.data, me.id));
+  } catch (e) {
+    return failure(values, e instanceof StockItemError ? e.message : "Couldn't save. Nothing was changed. Try again.");
+  }
+  for (const p of ["/", "/stock", "/history", "/print", "/purchases", "/products", "/calculator"]) revalidatePath(p);
+  redirect(`/stock?adjusted=${encodeURIComponent(`${name} saved`)}`);
 }

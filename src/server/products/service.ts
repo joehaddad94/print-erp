@@ -80,6 +80,7 @@ export async function updateProduct(db: Db, id: number, i: ProductInput, userId?
     }
     const res = await updateLogged(tx, products, id, i, { userId });
     if (res.changed.includes("kind")) await syncStockType(tx, id, i.kind, userId);
+    if (res.changed.includes("name") || res.changed.includes("variant")) await syncStockName(tx, id, userId);
     return res;
   });
 }
@@ -147,6 +148,15 @@ async function syncStockType(tx: Tx, productId: number, kind: Kind, userId?: num
       { type: kind === "part" ? "printed_part" : "finished_product" },
       { userId, reason: "Type of its product changed" },
     );
+}
+
+/** Its stock item carries the product's name (Stock, purchases, history), so a rename follows it there. */
+export async function syncStockName(tx: Tx, productId: number, userId?: number) {
+  const [p] = await tx.select().from(products).where(eq(products.id, productId));
+  if (!p) return;
+  const items = await tx.select({ id: stockItems.id }).from(stockItems).where(eq(stockItems.productId, productId));
+  for (const s of items)
+    await updateLogged(tx, stockItems, s.id, { name: productLabel(p) }, { userId, reason: "Its product was renamed" });
 }
 
 /**
