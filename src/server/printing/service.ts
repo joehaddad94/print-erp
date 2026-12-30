@@ -672,6 +672,26 @@ function plannedGrams(job: Job, lineId: number): number {
   return job.filaments.length === 1 ? plate : line.line.gramsUsed;
 }
 
+/**
+ * The plate's parts in print order on this job's filament lines (Joe, Dec 30), for a print that
+ * stopped early: the filament per part sent at Start, else (before Dec 15) the lines in order.
+ */
+function partsInOrder(job: Job): { lineId: number; grams: number }[] | null {
+  if (job.filaments.length < 2) return null;
+  const stored = job.recipeOverrides?.parts;
+  if (Array.isArray(stored) && stored.length) {
+    const out: { lineId: number; grams: number }[] = [];
+    for (const p of stored as { filamentId: number; grams: number }[]) {
+      const line = job.filaments.find((f) => f.line.filamentId === p.filamentId);
+      if (!line || typeof p.grams !== "number") return null;
+      out.push({ lineId: line.line.id, grams: p.grams });
+    }
+    return out;
+  }
+  // A second colour added by hand: the first filament prints first.
+  return job.filaments.map((f) => ({ lineId: f.line.id, grams: plannedGrams(job, f.line.id) }));
+}
+
 export function jobForFinish(job: Job): JobForFinish {
   return {
     kwhPriceUsd: job.electricityKwhPriceUsd,
@@ -685,6 +705,7 @@ export function jobForFinish(job: Job): JobForFinish {
       costPerGramUsd: f.line.costPerGramUsd,
       fromOverride: job.recipeOverrides?.gramsOverride != null,
     })),
+    parts: partsInOrder(job),
     items: job.items.map((i) => ({
       id: i.line.id,
       qtyPlanned: i.line.qtyPlanned,

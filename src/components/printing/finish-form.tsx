@@ -10,7 +10,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { formatDuration } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
 import type { FormState } from "@/server/form";
-import { computeFinish, type JobForFinish } from "@/server/printing/compute";
+import { computeFinish, stoppedGrams, type JobForFinish } from "@/server/printing/compute";
 
 type Item = {
   id: number;
@@ -390,7 +390,11 @@ export function FinishForm({
         <Card className="flex flex-col gap-3">
           <h2 className="text-xs font-semibold tracking-wide text-ink-muted uppercase">Filament used</h2>
           {filaments.map((f) => {
-            const file = f.fileGrams != null ? grams(f.fileGrams * (pct > 0 && pct <= 100 ? pct / 100 : 1)) : null;
+            const stoppedPct = pct > 0 && pct <= 100 ? pct : 100;
+            // Stopped early: colours are used up in print order (Joe, Dec 30), not each by the %.
+            const inOrder = stoppedPct < 100 && (job.parts?.length ?? 0) > 0 && filaments.length > 1;
+            const used = stoppedGrams(job.filaments, job.parts ?? null, stoppedPct).get(f.id);
+            const file = f.fileGrams != null ? grams(used ?? (f.fileGrams * stoppedPct) / 100) : null;
             return (
               <div key={f.id} className="sm:max-w-sm">
                 <Field
@@ -399,7 +403,13 @@ export function FinishForm({
                   optional
                   hint={
                     file != null
-                      ? `Leave empty to use ${file} g${pct > 0 && pct < 100 ? `: ${pct}% of the ${grams(f.fileGrams!)} g in the file` : " from the file"}.`
+                      ? `Leave empty to use ${file} g${
+                          stoppedPct >= 100
+                            ? " from the file"
+                            : inOrder
+                              ? `: what it printed of its ${grams(f.fileGrams!)} g, colours in print order, up to ${pct}%`
+                              : `: ${pct}% of the ${grams(f.fileGrams!)} g in the file`
+                        }.`
                       : "Leave empty to use the recipe's grams."
                   }
                   error={err(`weighed-${f.id}`)}
