@@ -641,13 +641,16 @@ export async function jobColourChoices(db: Db, job: Job): Promise<Record<number,
 
 /** Planned grams per filament line, before stopped-at % (what Start put in grams_used). */
 function plannedGrams(job: Job, lineId: number): number {
-  const plate = (job.recipeOverrides?.gramsOverride as number | null | undefined) ?? job.recipe.totalGrams ?? 0;
-  if (job.filaments.length === 1) return plate;
-  // Two filaments: Start stored each line's planned share; once finished, recover it from the snapshot ratio.
+  // While printing, grams_used holds what Start planned for the line, including grams typed at Start
+  // on a one-filament plate (audit Dec 30: those were replaced by the file's grams at Finish).
   const line = job.filaments.find((f) => f.line.id === lineId)!;
   if (!job.finishedAt) return line.line.gramsUsed;
+  // Finished: Finish stored each line's plan, since grams_used now holds what was used.
   const stored = (job.recipeOverrides?.plannedSplit as Record<string, number> | undefined)?.[String(lineId)];
-  return stored ?? line.line.gramsUsed;
+  if (stored != null) return stored;
+  // Prints finished before plannedSplit was kept.
+  const plate = (job.recipeOverrides?.gramsOverride as number | null | undefined) ?? job.recipe.totalGrams ?? 0;
+  return job.filaments.length === 1 ? plate : line.line.gramsUsed;
 }
 
 export function jobForFinish(job: Job): JobForFinish {
