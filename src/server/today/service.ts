@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, inArray, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import { stockItems } from "@/db/schema";
@@ -6,7 +6,7 @@ import { LOW_FILAMENT_G, isLow } from "@/lib/filament";
 import { appDefaults } from "@/server/settings/service";
 import { listOrders, owesMoney } from "@/server/orders/service";
 import { runningJobs } from "@/server/printing/service";
-import { onHand } from "@/server/stock/ledger";
+import { onHandAndAverage } from "@/server/stock/ledger";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -95,13 +95,18 @@ export type NeedsYou = {
 export async function needsYou(db: Db, now = new Date()): Promise<NeedsYou[]> {
   const today = beirutDate(now);
   const week = beirutDate(now, 7);
-  const [orders, running, filaments] = await Promise.all([
+  const [orders, running, supplies] = await Promise.all([
     listOrders(db),
     runningJobs(db),
     db
-      .select({ id: stockItems.id, name: stockItems.name, reorderLevel: stockItems.reorderLevel })
+      .select({
+        id: stockItems.id,
+        name: stockItems.name,
+        type: stockItems.type,
+        reorderLevel: stockItems.reorderLevel,
+      })
       .from(stockItems)
-      .where(and(eq(stockItems.type, "filament"), isNull(stockItems.deletedAt))),
+      .where(and(inArray(stockItems.type, ["filament", "consumable"]), isNull(stockItems.deletedAt))),
   ]);
   const { lowFilamentG } = await appDefaults(db);
   const out: (NeedsYou & { rank: number })[] = [];
@@ -184,15 +189,20 @@ export async function needsYou(db: Db, now = new Date()): Promise<NeedsYou[]> {
       });
     }
   }
-  for (const f of filaments) {
-    const g = await onHand(db, f.id);
-    if (isLow({ type: "filament", onHand: g, reorderLevel: f.reorderLevel }, lowFilamentG))
+  // Filament warns at its own level or the Settings default; packaging and other stock only at a level set on it.
+  const levels = await onHandAndAverage(
+    db,
+    supplies.map((f) => f.id),
+  );
+  for (const f of supplies) {
+    const left = levels.get(f.id)?.onHand ?? 0;
+    if (isLow({ type: f.type, onHand: left, reorderLevel: f.reorderLevel }, lowFilamentG))
       out.push({
         key: `low-${f.id}`,
         rank: 7,
         tone: "warning",
         title: `${f.name} is low`,
-        reason: `${Math.max(0, Math.round(g))} g left`,
+        reason: f.type === "filament" ? `${Math.max(0, Math.round(left))} g left` : `${Math.max(0, left)} left`,
         action: { label: "Buy", href: "/purchases/new" },
         href: "/stock",
       });

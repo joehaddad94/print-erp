@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { weightedAverage } from "@/lib/cost";
 import type * as schema from "@/db/schema";
@@ -70,4 +70,35 @@ export async function replayAverages(tx: Tx, stockItemId: number) {
       await tx.update(stockMovements).set({ avgUnitCostAfterUsd: avg }).where(eq(stockMovements.id, r.id));
     }
   }
+}
+
+/** On hand and latest average cost for many items in two queries (Stock, Adjust stock). */
+export async function onHandAndAverage(tx: Db | Tx, ids: number[]) {
+  const out = new Map<number, { onHand: number; avg: number | null }>();
+  if (!ids.length) return out;
+  const [sums, avgs] = await Promise.all([
+    tx
+      .select({ id: stockMovements.stockItemId, q: sql<string>`coalesce(sum(${stockMovements.amount}), 0)` })
+      .from(stockMovements)
+      .where(and(inArray(stockMovements.stockItemId, ids), isNull(stockMovements.deletedAt)))
+      .groupBy(stockMovements.stockItemId),
+    tx
+      .selectDistinctOn([stockMovements.stockItemId], {
+        id: stockMovements.stockItemId,
+        avg: stockMovements.avgUnitCostAfterUsd,
+      })
+      .from(stockMovements)
+      .where(
+        and(
+          inArray(stockMovements.stockItemId, ids),
+          isNull(stockMovements.deletedAt),
+          isNotNull(stockMovements.avgUnitCostAfterUsd),
+        ),
+      )
+      .orderBy(stockMovements.stockItemId, desc(stockMovements.movedAt), desc(stockMovements.id)),
+  ]);
+  for (const id of ids) out.set(id, { onHand: 0, avg: null });
+  for (const s of sums) out.get(s.id)!.onHand = Number(s.q);
+  for (const a of avgs) out.get(a.id)!.avg = a.avg;
+  return out;
 }
