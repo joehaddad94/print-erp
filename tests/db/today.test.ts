@@ -5,6 +5,8 @@ import { addLine, createOrder } from "@/server/orders/service";
 import { productSchema } from "@/server/products/schema";
 import { createProduct } from "@/server/products/service";
 import { beirutDate, dueThisWeek, monthSummary, needsYou } from "@/server/today/service";
+import { stockItems } from "@/db/schema";
+import { recordMovement } from "@/server/stock/ledger";
 import { setupTestDb } from "./helpers";
 
 const { db } = setupTestDb();
@@ -53,6 +55,23 @@ describe("R3 Today", () => {
     expect(todo[1]).toMatchObject({ href: `/orders/${ready}`, action: { label: "Deliver" } });
     expect(todo[2]).toMatchObject({ reason: "150 g left", action: { label: "Buy" } });
     expect((await dueThisWeek(db, now)).map((o) => o.id)).toEqual([late, ready]);
+  });
+
+  it("Needs you: packaging is low only below the level set on it", async () => {
+    const [box, bag] = await db
+      .insert(stockItems)
+      .values([
+        { name: "Small box", type: "consumable", unit: "pieces", reorderLevel: 10 },
+        { name: "Zip bag", type: "consumable", unit: "pieces" },
+      ])
+      .returning();
+    await db.transaction(async (tx) => {
+      await recordMovement(tx, { stockItemId: box!.id, amount: 3, reason: "purchase", unitCostUsd: 0.5 });
+      await recordMovement(tx, { stockItemId: bag!.id, amount: 2, reason: "purchase", unitCostUsd: 0.1 });
+    });
+    const todo = await needsYou(db);
+    expect(todo.map((t) => t.key)).toEqual([`low-${box!.id}`]);
+    expect(todo[0]).toMatchObject({ title: "Small box is low", reason: "3 left" });
   });
 
   it("month strip is zero with no delivered orders and no comparison", async () => {

@@ -16,6 +16,7 @@ import {
   pickSupplier,
   recordOrderPayment,
   runningPrint,
+  stockCount,
 } from "./helpers";
 import { expect, test, type Page } from "./test";
 
@@ -142,7 +143,7 @@ test("G-02 full business day through the UI, real G-code", async ({ page }, info
   await startAndFinish(page, job, true);
   await startAndFinish(page, job);
   await page.goto("/stock");
-  await expect(page.locator(":is(tr, li):visible").filter({ hasText: product })).toContainText("2 pcs");
+  await expect(stockCount(page, product)).toHaveText("2");
   await expect(page.locator(":is(tr, li):visible").filter({ hasText: box })).toContainText("10 pcs");
 
   // 8. Customer, order of 2, reserve, deliver with a driver, pay in two parts.
@@ -179,7 +180,7 @@ test("G-02 full business day through the UI, real G-code", async ({ page }, info
 
   // 9. Everything else agrees.
   await page.goto("/stock");
-  await expect(page.locator(":is(tr, li):visible").filter({ hasText: product })).toContainText("0 pcs");
+  await expect(stockCount(page, product)).toHaveText("0");
   await expect(page.locator(":is(tr, li):visible").filter({ hasText: box })).toContainText("8 pcs");
   await page.goto("/customers");
   await page.locator(":is(tr, li):visible").filter({ hasText: customer }).getByRole("link").first().click();

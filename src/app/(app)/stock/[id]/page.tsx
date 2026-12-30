@@ -2,10 +2,12 @@ import { eq } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { ActionForm } from "@/components/form/action-form";
 import { NumberField, TextField } from "@/components/form/fields";
-import { Card, HistoryList, PageHeader, Panel } from "@/components/ui";
+import { Icon } from "@/components/shell/icons";
+import { Card, HistoryList, PageHeader, Panel, buttonClass } from "@/components/ui";
+import { Link } from "@/components/ui/link";
 import { db } from "@/db";
 import { stockItems } from "@/db/schema";
-import { requireUser } from "@/server/auth/session";
+import { isOwner, requireUser } from "@/server/auth/session";
 import { historyFor } from "@/server/edits/engine";
 import { saveStockItemAction } from "@/server/stock/actions";
 
@@ -13,7 +15,7 @@ const s = (v: unknown) => (v == null ? "" : String(v));
 
 /** Edit a filament or packaging/other stock item (Dec 28). Products and parts are edited on their product. */
 export default async function StockItemPage({ params }: PageProps<"/stock/[id]">) {
-  await requireUser();
+  const me = await requireUser();
   const id = Number((await params).id);
   const [item] = Number.isInteger(id) ? await db().select().from(stockItems).where(eq(stockItems.id, id)) : [];
   if (!item || item.deletedAt) notFound();
@@ -27,6 +29,14 @@ export default async function StockItemPage({ params }: PageProps<"/stock/[id]">
         back={{ href: "/stock", label: "Stock" }}
         title={item.name}
         description="Past prints, purchases and costs stay linked to this item and show the new name."
+        action={
+          isOwner(me) ? (
+            <Link href={`/stock/adjust?item=${id}`} className={buttonClass("secondary")}>
+              <Icon name="edit" size={15} />
+              Adjust stock
+            </Link>
+          ) : undefined
+        }
       />
       <ActionForm
         key={item.updatedAt.toISOString()}
