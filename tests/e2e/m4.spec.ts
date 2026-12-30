@@ -424,6 +424,7 @@ test("J-22 Prints list sends 50 at a time; Show more adds the next 50", async ({
   await expect(page.getByText(/^Showing 50 of \d+\. Search finds any print\.$/)).toBeVisible();
   await page.getByRole("link", { name: /^Show \d+ more$/ }).click();
   await expect(page).toHaveURL(/show=100/);
-  await expect(page.getByText(/^Showing 100 of \d+|^Show \d+ more$/).first()).toBeVisible();
+  // The next 50 are in: the caption counts 100, or is gone once every print shows.
+  await expect(page.getByText(/^Showing 50 of/)).toHaveCount(0);
   await checkPage(page);
 });
