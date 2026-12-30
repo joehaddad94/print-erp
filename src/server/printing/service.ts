@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableName, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableName, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
 import {
@@ -672,6 +672,26 @@ function plannedGrams(job: Job, lineId: number): number {
   return job.filaments.length === 1 ? plate : line.line.gramsUsed;
 }
 
+/**
+ * The plate's parts in print order on this job's filament lines (Joe, Dec 30), for a print that
+ * stopped early: the filament per part sent at Start, else (before Dec 15) the lines in order.
+ */
+function partsInOrder(job: Job): { lineId: number; grams: number }[] | null {
+  if (job.filaments.length < 2) return null;
+  const stored = job.recipeOverrides?.parts;
+  if (Array.isArray(stored) && stored.length) {
+    const out: { lineId: number; grams: number }[] = [];
+    for (const p of stored as { filamentId: number; grams: number }[]) {
+      const line = job.filaments.find((f) => f.line.filamentId === p.filamentId);
+      if (!line || typeof p.grams !== "number") return null;
+      out.push({ lineId: line.line.id, grams: p.grams });
+    }
+    return out;
+  }
+  // A second filament added by hand has no known print order: each uses up the same %.
+  return null;
+}
+
 export function jobForFinish(job: Job): JobForFinish {
   return {
     kwhPriceUsd: job.electricityKwhPriceUsd,
@@ -685,6 +705,7 @@ export function jobForFinish(job: Job): JobForFinish {
       costPerGramUsd: f.line.costPerGramUsd,
       fromOverride: job.recipeOverrides?.gramsOverride != null,
     })),
+    parts: partsInOrder(job),
     items: job.items.map((i) => ({
       id: i.line.id,
       qtyPlanned: i.line.qtyPlanned,
@@ -718,7 +739,34 @@ export type FinishFormInput = {
   products?: Record<number, number>;
   /** Colour per plate line (line id → colour, "" = no colour), when changed (Dec 28). */
   colours?: Record<number, string | null>;
+  /** Edit only: the filament each filament line was really printed with (line id → stock item id). */
+  filaments?: Record<number, number>;
 };
+
+/** A filament's weighted average cost per gram at a moment (the price a print started then saw). */
+async function averageAt(tx: Tx, filamentId: number, at: Date): Promise<number | null> {
+  const cols = { avg: stockMovements.avgUnitCostAfterUsd };
+  const base = and(
+    eq(stockMovements.stockItemId, filamentId),
+    isNull(stockMovements.deletedAt),
+    isNotNull(stockMovements.avgUnitCostAfterUsd),
+  );
+  const [before] = await tx
+    .select(cols)
+    .from(stockMovements)
+    .where(and(base, lte(stockMovements.movedAt, at)))
+    .orderBy(desc(stockMovements.movedAt), desc(stockMovements.id))
+    .limit(1);
+  if (before?.avg != null) return before.avg;
+  // Bought only after the print: its first price.
+  const [after] = await tx
+    .select(cols)
+    .from(stockMovements)
+    .where(base)
+    .orderBy(asc(stockMovements.movedAt), asc(stockMovements.id))
+    .limit(1);
+  return after?.avg ?? null;
+}
 
 /** Finished stock item for a product or part in the pieces' colour (Dec 28), created on first use. */
 async function productStockItem(tx: Tx, line: { productId: number; color: string | null }): Promise<number> {
@@ -996,12 +1044,55 @@ export async function editFinishedJob(db: Db, jobId: number, input: FinishFormIn
     if (!job) throw new PrintError("That print no longer exists.");
     if (!job.finishedAt) throw new PrintError("This print isn't finished yet.");
     checkGood(job, input);
+    const log = { userId };
+    const touched = new Set<number>();
+    // Another filament (audit Dec 30): the line moves to it at its average cost when the print
+    // started (rule 4 snapshot), and the stock movement follows below.
+    for (const line of job.filaments) {
+      const to = input.filaments?.[line.line.id];
+      if (to == null || to === line.line.filamentId) continue;
+      const [f] = await tx
+        .select({ type: stockItems.type })
+        .from(stockItems)
+        .where(and(eq(stockItems.id, to), isNull(stockItems.deletedAt)));
+      if (f?.type !== "filament")
+        throw new PrintError("That filament no longer exists. Pick another.", undefined, `filament-${line.line.id}`);
+      if (
+        job.filaments.some(
+          (o) => o.line.id !== line.line.id && (input.filaments?.[o.line.id] ?? o.line.filamentId) === to,
+        )
+      )
+        throw new PrintError(
+          "This print already has that filament on another line.",
+          undefined,
+          `filament-${line.line.id}`,
+        );
+      const costPerGramUsd = await averageAt(tx, to, job.startedAt);
+      if (costPerGramUsd == null)
+        throw new PrintError(
+          "That filament has no purchase yet, so it has no price.",
+          undefined,
+          `filament-${line.line.id}`,
+        );
+      touched.add(line.line.filamentId);
+      await updateLogged(tx, printJobFilaments, line.line.id, { filamentId: to, costPerGramUsd }, log);
+      // The parts in print order follow the filament, so a stopped print still charges them in order.
+      const parts = job.recipeOverrides?.parts;
+      if (Array.isArray(parts)) {
+        const from = line.line.filamentId;
+        const next = (parts as { filamentId: number; grams: number }[]).map((p) =>
+          p.filamentId === from ? { ...p, filamentId: to } : p,
+        );
+        job.recipeOverrides = { ...job.recipeOverrides, parts: next };
+        await tx.update(printJobs).set({ recipeOverrides: job.recipeOverrides }).where(eq(printJobs.id, jobId));
+      }
+      line.line.filamentId = to;
+      line.line.costPerGramUsd = costPerGramUsd;
+    }
     const result = computeFinish(jobForFinish(job), input);
     if (!result.complete) throw new PrintError(`Cost can't be worked out. Add ${missingText(result.missing)}.`);
-    const log = { userId };
     // Products whose stock this edit can change: the old ones and any new ones (for reservations).
     const affected = new Set(job.items.map((l) => l.line.productId));
-    const touched = new Set<number>();
     for (const line of job.items) {
       const to = input.products?.[line.line.id];
       if (to == null || to === line.line.productId) continue;

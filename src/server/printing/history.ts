@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
-import { editLog, products, users } from "@/db/schema";
+import { editLog, products, stockItems, users } from "@/db/schema";
 import { describePrintEdit } from "@/lib/printing/history";
 import type { Job } from "./service";
 
@@ -49,6 +49,17 @@ export async function printHistory(db: Db, job: Job) {
       .from(products)
       .where(inArray(products.id, [...productIds])))
       names[p.id] = p.variant ? `${p.name} (${p.variant})` : p.name;
+  const usedFilaments = new Set<number>();
+  for (const r of rows)
+    if (r.field === "filament_id")
+      for (const v of [r.oldValue, r.newValue]) if (typeof v === "number") usedFilaments.add(v);
+  const filamentNames: Record<number, string> = {};
+  if (usedFilaments.size)
+    for (const f of await db
+      .select({ id: stockItems.id, name: stockItems.name })
+      .from(stockItems)
+      .where(inArray(stockItems.id, [...usedFilaments])))
+      filamentNames[f.id] = f.name;
   // A product change renames the line: name it after the product it has now.
   const lineName = (table: string, rowId: number) => {
     if (table === "print_job_items") {
@@ -67,6 +78,7 @@ export async function printHistory(db: Db, job: Job) {
       ...r,
       lineName: named(r.tableName) || r.field === "qty_good" ? lineName(r.tableName, r.rowId) : null,
       productNames: names,
+      filamentNames,
     });
     return d ? [{ id: r.id, at: r.editedAt, by: r.by, ...d }] : [];
   });

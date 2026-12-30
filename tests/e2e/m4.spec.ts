@@ -1,7 +1,7 @@
 import { expect, test } from "./test";
 import { eq } from "drizzle-orm";
 import { printJobs, products, recipeItems, recipes } from "@/db/schema";
-import { finishJob, getJob, startJob } from "@/server/printing/service";
+import { finishJob, getJob, logCopies, startJob } from "@/server/printing/service";
 import { withDb } from "./db";
 import { checkPage, costPanel, fillStart, login, pickIn, runningPrint } from "./helpers";
 import { setup } from "./seed";
@@ -397,4 +397,34 @@ test("J-21 Printed on in the future is refused on the field", async ({ page }, i
   await page.getByRole("button", { name: "Start print" }).click();
   await expect(page.getByText("Printed on can't be in the future.")).toBeVisible();
   await expect(page.getByLabel("Printed on")).toHaveValue("2099-01-01T09:00");
+});
+
+test("J-22 Prints list sends 50 at a time; Show more adds the next 50", async ({ page }, info) => {
+  const s = await setup(`j22-${info.project.name}`);
+  await withDb(async (db) => {
+    const id = await startJob(db, {
+      recipeId: s.recipeId,
+      machineId: s.printerId,
+      filamentId: s.filamentId,
+      secondFilamentId: null,
+      firstFilamentGrams: null,
+    });
+    await finishJob(db, id, {
+      hours: 0.5,
+      hoursSource: "entered",
+      stoppedAtPct: 100,
+      powerCut: false,
+      failureReason: null,
+      good: {},
+      weighed: {},
+    });
+    await logCopies(db, id, 50);
+  });
+  await page.goto("/prints");
+  await expect(page.getByText(/^Showing 50 of \d+\. Search finds any print\.$/)).toBeVisible();
+  await page.getByRole("link", { name: /^Show \d+ more$/ }).click();
+  await expect(page).toHaveURL(/show=100/);
+  // The next 50 are in: the caption counts 100, or is gone once every print shows.
+  await expect(page.getByText(/^Showing 50 of/)).toHaveCount(0);
+  await checkPage(page);
 });

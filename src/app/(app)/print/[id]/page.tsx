@@ -11,6 +11,7 @@ import { printHistory } from "@/server/printing/history";
 import { deletePrintAction, editPrintAction, finishPrintAction, logAgainAction } from "@/server/printing/actions";
 import { LogAgainButton } from "@/components/printing/log-again";
 import {
+  filamentChoices,
   getJob,
   jobColourChoices,
   jobForFinish,
@@ -55,6 +56,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
     id: f.line.id,
     name: f.name,
     fileGrams: forFinish.filaments.find((x) => x.id === f.line.id)?.plannedGrams ?? null,
+    filamentId: f.line.filamentId,
   }));
   const defaults: FinishDefaults = finished
     ? {
@@ -75,11 +77,12 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
         powerCut: false,
         failureReason: "",
       };
-  const [history, impact, productList, colourChoices] = await Promise.all([
+  const [history, impact, productList, colourChoices, filamentList] = await Promise.all([
     finished ? printHistory(db(), job) : [],
     finished ? printStockImpact(db(), id) : [],
     finished && editing ? listProducts(db()) : null,
     jobColourChoices(db(), job),
+    finished && editing ? filamentChoices(db()) : null,
   ]);
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const del = !owner ? null : (
@@ -146,6 +149,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
       defaults={defaults}
       submitLabel={finished ? "Save changes" : "Finish print"}
       platesLeft={finished ? 0 : left}
+      filamentChoices={filamentList?.map((c) => ({ id: c.id, name: c.name }))}
       cancelHref={finished ? `/print/${id}` : "/"}
       products={
         productList

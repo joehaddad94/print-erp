@@ -142,3 +142,147 @@ describe("prints audit fixes (Dec 30)", () => {
     expect(await onHand(db, black)).toBeCloseTo(before - 60, 6);
   });
 });
+
+describe("stopped early on a colour-change plate (Joe, Dec 30)", () => {
+  it("charges the colours in print order, and Edit keeps doing so", async () => {
+    await seed(db);
+    await setSetting(db, "electricity_kwh_price", 0.64);
+    await db.update(machines).set({ purchaseAmount: 200, purchaseRateToUsd: 1 });
+    const printer = (await db.select().from(machines))[0]!.id;
+    const buy = async (colour: string) => {
+      await createExpense(
+        db,
+        expenseSchema.parse({
+          spentOn: "2026-12-01",
+          category: "filament",
+          amount: "20",
+          currency: "USD",
+          grams: "1000",
+          newMaterial: "PLA",
+          newColor: colour,
+        }),
+      );
+      return (await db.select().from(stockItems).where(eq(stockItems.color, colour)))[0]!.id;
+    };
+    const [black, red] = [await buy("Black"), await buy("Red")];
+    const text = syntheticColourGcode({ parts: [29.5, 13.5, 31.5], objects: [{ name: "Blade.stl", ids: ["1"] }] });
+    const fileUrl = await putLocal("Blade.gcode", new TextEncoder().encode(text));
+    const recipeId = (
+      await importRecipe(
+        db,
+        importSchema.parse({
+          fileUrl,
+          fileName: "Blade.gcode",
+          name: "Blade",
+          recipeGroup: null,
+          changeNote: null,
+          items: [{ productId: null, newProductName: "Blade", objectName: "Blade.stl", qty: 1, gramsPerPiece: 74.5 }],
+        }),
+      )
+    ).id;
+    const id = await startJob(db, {
+      recipeId,
+      machineId: printer,
+      filamentId: black,
+      secondFilamentId: null,
+      firstFilamentGrams: null,
+      parts: [
+        { filamentId: black, grams: 29.5 },
+        { filamentId: red, grams: 13.5 },
+        { filamentId: black, grams: 31.5 },
+      ],
+    });
+    const line = (await getJob(db, id))!.items[0]!.line.id;
+    await finishJob(db, id, { ...fin({ [line]: 0 }), stoppedAtPct: 40 });
+    const used = async () =>
+      Object.fromEntries((await getJob(db, id))!.filaments.map((f) => [f.line.filamentId, f.line.gramsUsed]));
+    expect((await used())[black]).toBeCloseTo(29.5, 2);
+    expect((await used())[red]).toBeCloseTo(0.3, 2);
+    expect(await onHand(db, red)).toBeCloseTo(999.7, 2);
+    await editFinishedJob(db, id, { ...fin({ [line]: 0 }), stoppedAtPct: 80 });
+    expect((await used())[red]).toBeCloseTo(13.5, 2);
+    expect((await used())[black]).toBeCloseTo(74.5 * 0.8 - 13.5, 2);
+  });
+});
+
+describe("changing a print's filament in Edit (Dec 30)", () => {
+  it("moves the grams to the right filament at its price when the print started, and logs it", async () => {
+    const { black, recipe, start } = await setup();
+    await createExpense(
+      db,
+      expenseSchema.parse({
+        spentOn: "2026-12-01",
+        category: "filament",
+        amount: "30",
+        currency: "USD",
+        grams: "1000",
+        newMaterial: "PLA",
+        newColor: "Red",
+      }),
+    );
+    const red = (await db.select().from(stockItems).where(eq(stockItems.color, "Red")))[0]!.id;
+    const id = await start(await recipe("Croix"));
+    await finishJob(db, id, fin());
+    const before = (await getJob(db, id))!;
+    const line = before.filaments[0]!.line.id;
+    await editFinishedJob(db, id, { ...fin(), filaments: { [line]: red } });
+    const after = (await getJob(db, id))!;
+    expect(after.filaments[0]!.line.filamentId).toBe(red);
+    expect(after.filaments[0]!.line.costPerGramUsd).toBeCloseTo(0.03, 6);
+    expect(await onHand(db, black)).toBeCloseTo(1000, 6);
+    expect(await onHand(db, red)).toBeCloseTo(980, 6);
+    expect(after.jobCostUsd!).toBeGreaterThan(before.jobCostUsd!);
+    const h = await printHistory(db, after);
+    expect(h.map((e) => [e.label, e.from, e.to])).toContainEqual(["Filament", "PLA Black", "PLA Red"]);
+  });
+
+  it("a filament already on another line of the print is refused on the field", async () => {
+    const { black } = await setup();
+    await createExpense(
+      db,
+      expenseSchema.parse({
+        spentOn: "2026-12-01",
+        category: "filament",
+        amount: "20",
+        currency: "USD",
+        grams: "1000",
+        newMaterial: "PLA",
+        newColor: "Red",
+      }),
+    );
+    const red = (await db.select().from(stockItems).where(eq(stockItems.color, "Red")))[0]!.id;
+    const printer = (await db.select().from(machines))[0]!.id;
+    const text = syntheticColourGcode({ parts: [10, 10], objects: [{ name: "Two.stl", ids: ["1"] }] });
+    const fileUrl = await putLocal("Two.gcode", new TextEncoder().encode(text));
+    const recipeId = (
+      await importRecipe(
+        db,
+        importSchema.parse({
+          fileUrl,
+          fileName: "Two.gcode",
+          name: "Two",
+          recipeGroup: null,
+          changeNote: null,
+          items: [{ productId: null, newProductName: "Two", objectName: "Two.stl", qty: 1, gramsPerPiece: 20 }],
+        }),
+      )
+    ).id;
+    const id = await startJob(db, {
+      recipeId,
+      machineId: printer,
+      filamentId: black,
+      secondFilamentId: null,
+      firstFilamentGrams: null,
+      parts: [
+        { filamentId: black, grams: 10 },
+        { filamentId: red, grams: 10 },
+      ],
+    });
+    await finishJob(db, id, fin());
+    const [first] = (await getJob(db, id))!.filaments;
+    const err = await editFinishedJob(db, id, { ...fin(), filaments: { [first!.line.id]: red } }).catch(
+      (e: unknown) => e,
+    );
+    expect((err as PrintError).field).toBe(`filament-${first!.line.id}`);
+  });
+});
