@@ -1,27 +1,38 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/form/action-form";
 import { CurrencyFields, NumberField, TextField, TextareaField } from "@/components/form/fields";
+import { FitPartForm, FittedPanel, FittedTable } from "@/components/machines/parts-fitted";
 import { Badge, Callout, Card, HistoryList, PageHeader, Panel, Segmented } from "@/components/ui";
+import { Link } from "@/components/ui/link";
 import { db } from "@/db";
-import { expenses, suppliers } from "@/db/schema";
+import { expenses, stockAvailable, stockItems, suppliers } from "@/db/schema";
 import { shortDate } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { requireUser } from "@/server/auth/session";
+import { isOwner, requireUser } from "@/server/auth/session";
 import { historyFor } from "@/server/edits/engine";
 import { saveMachineAction } from "@/server/machines/actions";
+import { partsFitted } from "@/server/machines/parts";
 import { getMachine } from "@/server/machines/service";
 
 const s = (v: unknown) => (v == null ? "" : String(v));
 
 /** Machine (prototype /machines/1): what it is, what it cost, how long it lasts and what it draws. */
-export default async function MachinePage({ params }: PageProps<"/machines/[id]">) {
-  await requireUser();
+export default async function MachinePage({ params, searchParams }: PageProps<"/machines/[id]">) {
+  const me = await requireUser();
   const id = Number((await params).id);
+  const fittedNote = (await searchParams).fitted;
   const m = Number.isInteger(id) ? await getMachine(db(), id) : null;
   if (!m) notFound();
-  const [history, [bought]] = await Promise.all([
+  const [history, fitted, spares, [bought]] = await Promise.all([
     historyFor(db(), "machines", id),
+    partsFitted(db(), { machineId: id }),
+    db()
+      .select({ id: stockItems.id, name: stockItems.name, onHand: stockAvailable.onHand })
+      .from(stockItems)
+      .innerJoin(stockAvailable, eq(stockAvailable.stockItemId, stockItems.id))
+      .where(and(isNull(stockItems.deletedAt), eq(stockItems.type, "machine_part")))
+      .orderBy(asc(stockItems.name)),
     db()
       .select({
         spentOn: expenses.spentOn,
@@ -46,6 +57,7 @@ export default async function MachinePage({ params }: PageProps<"/machines/[id]"
         badges={m.status === "active" ? <Badge tone="success">Active</Badge> : <Badge tone="neutral">Retired</Badge>}
         description={sub}
       />
+      {typeof fittedNote === "string" ? <Callout tone="success">{fittedNote}</Callout> : null}
       <Callout tone="info">Changes apply to prints started after you save.</Callout>
       <ActionForm
         action={saveMachineAction.bind(null, id)}
@@ -108,6 +120,31 @@ export default async function MachinePage({ params }: PageProps<"/machines/[id]"
           <TextareaField name="notes" label="Notes" optional />
         </Card>
       </ActionForm>
+      <FittedPanel rows={fitted}>
+        <div className="flex flex-col gap-3 border-b border-border p-4">
+          {spares.some((p) => Number(p.onHand) > 0) ? (
+            <FitPartForm
+              fixed={{ machineId: id }}
+              options={spares
+                .filter((p) => Number(p.onHand) > 0)
+                .map((p) => ({ value: String(p.id), label: `${p.name} (${Number(p.onHand)} in stock)` }))}
+              back="machine"
+            />
+          ) : (
+            <p className="text-sm text-ink-muted">
+              No spare parts in stock.{" "}
+              <Link
+                href="/purchases/new?category=machine_part"
+                className="inline-flex min-h-tap items-center font-medium text-action underline lg:min-h-6"
+              >
+                Buy a machine part
+              </Link>{" "}
+              to fit it here. Parts are spending only: they don&apos;t change print costs.
+            </p>
+          )}
+        </div>
+        <FittedTable rows={fitted} show="part" owner={isOwner(me)} back={`/machines/${id}`} />
+      </FittedPanel>
       <Panel title="History" titleId="machine-history">
         <HistoryList entries={history} />
       </Panel>

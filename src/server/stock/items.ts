@@ -9,7 +9,7 @@ import { recordMovement } from "./ledger";
 type Db = PostgresJsDatabase<typeof schema>;
 
 export type NewStockItem = {
-  type: "filament" | "packaging" | "other";
+  type: "filament" | "packaging" | "machine_part" | "other";
   material: string | null;
   color: string | null;
   name: string | null;
@@ -52,7 +52,7 @@ export async function createStockItem(db: Db, i: NewStockItem) {
       .insert(stockItems)
       .values({
         name,
-        type: filament ? "filament" : "consumable",
+        type: filament ? "filament" : i.type === "machine_part" ? "machine_part" : "consumable",
         unit: filament ? "grams" : "pieces",
         material: filament ? i.material : null,
         color: filament ? i.color : null,

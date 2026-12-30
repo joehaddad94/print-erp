@@ -35,6 +35,18 @@ const num = (s: string | undefined) => {
 };
 const qtyText = (n: number, filament: boolean) => `${Math.round(n).toLocaleString("en-US")} ${filament ? "g" : "pcs"}`;
 
+/** A stock item's purchase category and its group in the picker (Dec 30: machine parts). */
+const CATEGORY_OF: Record<string, string> = {
+  filament: "filament",
+  consumable: "packaging",
+  machine_part: "machine_part",
+};
+const GROUP_OF: Record<string, string> = {
+  filament: "Filament",
+  consumable: "Packaging",
+  machine_part: "Machine parts",
+};
+
 /** One item on the invoice, as the form tracks it. Field names carry its key: `grams.2`. */
 type LineState = { key: number; itemId: string | null; creating: boolean; newType: string };
 
@@ -70,7 +82,8 @@ export function PurchaseForm({
       key: 0,
       itemId: preset || null,
       creating: false,
-      newType: defaults.category === "packaging" ? "packaging" : "filament",
+      newType:
+        defaults.category === "packaging" || defaults.category === "machine_part" ? defaults.category : "filament",
     },
   ]);
   const [vals, setVals] = useState<Record<string, string>>({ currency: addTo?.currency ?? defaults.currency ?? "USD" });
@@ -244,7 +257,7 @@ function LineCard({
   const k = line.key;
   const item = stock.find((s) => String(s.id) === line.itemId);
   const filament = line.creating ? line.newType === "filament" : item ? item.type === "filament" : true;
-  const category = line.creating ? line.newType : item ? (item.type === "filament" ? "filament" : "packaging") : "";
+  const category = line.creating ? line.newType : item ? CATEGORY_OF[item.type] : "";
   const n = (field: string) => `${field}.${k}`;
   return (
     <Card className="flex flex-col gap-4" role="group" aria-label={`Item ${index + 1}`}>
@@ -268,6 +281,7 @@ function LineCard({
             options={[
               { value: "filament", label: "Filament" },
               { value: "packaging", label: "Packaging" },
+              { value: "machine_part", label: "Machine part" },
             ]}
             onValueChange={(v) => onChange({ newType: v })}
           />
@@ -284,7 +298,11 @@ function LineCard({
               />
             </div>
           ) : (
-            <TextField name={n("newPackagingName")} label="New item name" placeholder="Small box" />
+            <TextField
+              name={n("newPackagingName")}
+              label="New item name"
+              placeholder={line.newType === "machine_part" ? "Nozzle 0.4 mm" : "Small box"}
+            />
           )}
           <Button variant="quiet" className="self-start" onClick={() => onChange({ creating: false })}>
             Pick from the list instead
@@ -294,7 +312,7 @@ function LineCard({
         <SearchPicker
           name={n(filament ? "filamentId" : "packagingId")}
           label="What did you buy?"
-          placeholder="Search filament, packaging or other stock"
+          placeholder="Search filament, packaging or machine parts"
           value={line.itemId}
           onChange={(id) => onChange({ itemId: id })}
           error={errors[n("filamentId")] ?? errors[n("packagingId")] ?? errors[n("category")]}
@@ -302,7 +320,7 @@ function LineCard({
           items={stock.map((s) => ({
             id: String(s.id),
             label: s.name,
-            group: s.type === "filament" ? "Filament" : "Packaging",
+            group: GROUP_OF[s.type] ?? "Packaging",
             sub: [
               qtyText(s.onHand, s.type === "filament"),
               s.avgCostUsd != null

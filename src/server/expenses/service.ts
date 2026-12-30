@@ -5,7 +5,10 @@ import { expenses, machines, purchases, stockAvailable, stockItems, stockMovemen
 import { rateToUsdFromLbpRate } from "@/lib/money";
 import { lastEdited, softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
 import { currentAverage, recordMovement, replayAverages } from "@/server/stock/ledger";
-import { isPurchase, type ExpenseInput } from "./schema";
+import { isPurchase, type ExpenseCategory, type ExpenseInput } from "./schema";
+
+/** Purchases counted in pieces: packaging boxes and machine parts. */
+const isPieces = (c: ExpenseCategory) => c === "packaging" || c === "machine_part";
 
 type Db = PostgresJsDatabase<typeof schema> | Tx;
 
@@ -114,12 +117,16 @@ export async function createExpense(db: Db, i: ExpenseInput, opts: { purchaseId?
       });
     }
 
-    if (i.category === "packaging") {
+    if (i.category === "packaging" || i.category === "machine_part") {
       let itemId = i.packagingId;
       if (itemId == null) {
         const [item] = await tx
           .insert(stockItems)
-          .values({ name: i.newPackagingName!, type: "consumable", unit: "pieces" })
+          .values({
+            name: i.newPackagingName!.replace(/\s+/g, " ").trim(),
+            type: i.category === "packaging" ? "consumable" : "machine_part",
+            unit: "pieces",
+          })
           .returning();
         itemId = item!.id;
       }
@@ -203,7 +210,7 @@ export async function updateExpense(db: Db, id: number, input: ExpenseInput, use
       .from(stockMovements)
       .where(and(eq(stockMovements.expenseId, id), isNull(stockMovements.deletedAt)));
     if (movement) {
-      const qty = row.category === "filament" ? i.grams : row.category === "packaging" ? i.pieces : null;
+      const qty = row.category === "filament" ? i.grams : isPieces(row.category) ? i.pieces : null;
       if (qty != null) {
         await updateLogged(
           tx,
@@ -300,7 +307,7 @@ export function filamentsAndPackaging(db: Db) {
 }
 
 /**
- * Add purchase "What did you buy?" (prototype /purchases/new): filament and packaging items with
+ * Add purchase "What did you buy?" (prototype /purchases/new): filament, packaging and machine parts with
  * what is on hand and today's average cost per unit, so the form can show "Average after".
  */
 export async function purchaseStockOptions(db: Db) {
@@ -314,7 +321,7 @@ export async function purchaseStockOptions(db: Db) {
     })
     .from(stockItems)
     .leftJoin(stockAvailable, eq(stockAvailable.stockItemId, stockItems.id))
-    .where(and(isNull(stockItems.deletedAt), inArray(stockItems.type, ["filament", "consumable"])))
+    .where(and(isNull(stockItems.deletedAt), inArray(stockItems.type, ["filament", "consumable", "machine_part"])))
     .orderBy(asc(stockItems.name));
   return Promise.all(rows.map(async (r) => ({ ...r, avgCostUsd: await currentAverage(db, r.id) })));
 }

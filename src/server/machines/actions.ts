@@ -6,9 +6,10 @@ import { z } from "zod";
 import { db } from "@/db";
 import { machines } from "@/db/schema";
 import { rateToUsdFromLbpRate } from "@/lib/money";
-import { requireUser } from "@/server/auth/session";
+import { requireOwner, requireUser } from "@/server/auth/session";
 import { updateLogged } from "@/server/edits/engine";
 import { f, failure, formValues, validate, type FormState } from "@/server/form";
+import { FitError, fitPart, unfitPart } from "./parts";
 
 const schema = z
   .object({
@@ -67,4 +68,51 @@ export async function saveMachineAction(id: number, _prev: FormState, fd: FormDa
   }
   revalidatePath("/machines");
   redirect("/machines");
+}
+
+const fitSchema = z.object({
+  stockItemId: f.id("the part"),
+  machineId: f.id("the machine it went into"),
+  qty: f.number("how many", { positive: true }),
+  fittedOn: f.date("the date"),
+  note: f.optionalText(200),
+});
+
+const fitPaths = (stockItemId: number, machineId: number) => [
+  "/stock",
+  `/stock/${stockItemId}`,
+  "/machines",
+  `/machines/${machineId}`,
+  "/history",
+];
+
+/** Fit a machine part (Dec 30): out of stock, logged on the machine. Anyone who logs work can. */
+export async function fitPartAction(_p: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireUser();
+  const values = formValues(fd);
+  const v = validate(fitSchema, values);
+  if (!v.ok) return v.state;
+  let r: Awaited<ReturnType<typeof fitPart>>;
+  try {
+    r = await fitPart(db(), v.data, me.id);
+  } catch (e) {
+    return failure(values, e instanceof FitError ? e.message : "Couldn't save. Nothing changed. Try again.");
+  }
+  for (const p of fitPaths(v.data.stockItemId, v.data.machineId)) revalidatePath(p);
+  const back = values.back === "machine" ? `/machines/${v.data.machineId}` : `/stock/${v.data.stockItemId}`;
+  redirect(`${back}?fitted=${encodeURIComponent(`${v.data.qty} × ${r.item} fitted to ${r.machine}. ${r.left} left.`)}`);
+}
+
+/** Undo a fitted part (owner): back into stock. */
+export async function unfitPartAction(movementId: number, back: string) {
+  const me = await requireOwner();
+  if (!/^\/(machines|stock)\/\d+$/.test(back)) back = "/machines";
+  const r = await unfitPart(db(), movementId, me.id).catch((e) => {
+    if (e instanceof FitError) return null;
+    throw e;
+  });
+  if (r) for (const p of fitPaths(r.stockItemId, r.machineId ?? 0)) revalidatePath(p);
+  redirect(
+    `${back}?fitted=${encodeURIComponent(r ? "Undone: the part is back in stock." : "That was already undone.")}`,
+  );
 }

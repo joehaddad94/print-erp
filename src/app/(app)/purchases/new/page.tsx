@@ -29,7 +29,7 @@ export default async function NewPurchasePage({ searchParams }: PageProps<"/purc
           lbpRate: opts.lbpRate ?? "",
           paymentMethod: "cash",
           ...(typeof sp.supplier === "string" ? { supplierId: sp.supplier } : {}),
-          ...(preset === "packaging" ? { category: "packaging" } : {}),
+          ...(preset === "packaging" || preset === "machine_part" ? { category: preset } : {}),
         }}
         stock={stock}
         suppliers={opts.suppliers}

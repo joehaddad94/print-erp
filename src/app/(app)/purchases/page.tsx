@@ -105,7 +105,7 @@ export default async function PurchasesPage({ searchParams }: PageProps<"/purcha
           },
           { label: "Filament", value: usd(sum(of("filament"))) },
           { label: "Packaging", value: usd(sum(of("packaging"))) },
-          { label: "Machines", value: usd(sum(of("machine"))) },
+          { label: "Machines and parts", value: usd(sum([...of("machine"), ...of("machine_part")])) },
         ]}
       />
       {all.length ? (
@@ -129,14 +129,16 @@ export default async function PurchasesPage({ searchParams }: PageProps<"/purcha
             { key: "", label: "All", count: found.length },
             ...PURCHASE_CATEGORIES.map((k) => ({
               key: k,
-              label: k === "machine" ? "Machines" : CATEGORY_LABELS[k],
+              label: k === "machine" ? "Machines" : k === "machine_part" ? "Machine parts" : CATEGORY_LABELS[k],
               count: found.filter((p) => p.categories.includes(k)).length,
             })),
           ]}
         />
       ) : null}
       {all.length === 0 ? (
-        <EmptyState title="No purchases yet">Filament, packaging and machines you buy show up here.</EmptyState>
+        <EmptyState title="No purchases yet">
+          Filament, packaging, machine parts and machines you buy show up here.
+        </EmptyState>
       ) : (
         <Panel title="Purchases" titleId="purchases" count={rows.length} flush>
           <DataTable

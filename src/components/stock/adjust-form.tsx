@@ -12,14 +12,20 @@ import { adjustStockAction } from "@/server/stock/actions";
 export type AdjustItem = {
   id: number;
   name: string;
-  type: "filament" | "consumable" | "printed_part" | "finished_product";
+  type: "filament" | "consumable" | "printed_part" | "finished_product" | "machine_part";
   unit: "grams" | "pieces";
   onHand: number;
   avgCostUsd: number | null;
   emptySpoolWeightG: number | null;
 };
 
-const TYPE = { filament: "Filament", consumable: "Packaging", printed_part: "Part", finished_product: "Product" };
+const TYPE = {
+  filament: "Filament",
+  consumable: "Packaging",
+  printed_part: "Part",
+  finished_product: "Product",
+  machine_part: "Machine part",
+};
 const qty = (n: number, unit: AdjustItem["unit"]) =>
   `${Number(n.toFixed(1)).toLocaleString("en-US")} ${unit === "grams" ? "g" : "pcs"}`;
 const signed = (n: number, unit: AdjustItem["unit"]) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${qty(Math.abs(n), unit)}`;
