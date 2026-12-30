@@ -370,3 +370,31 @@ test("S-04 Product or part on the plate: chosen at Start, kept on the item, pre-
   await checkPage(page);
   await page.screenshot({ path: `test-results/kind-${info.project.name}-start_recipe.png`, fullPage: true });
 });
+
+test("J-20 Printed on: a print logged later keeps its real start and ends after its print time", async ({
+  page,
+}, info) => {
+  const s = await setup(`j20-${info.project.name}`);
+  await page.goto("/print");
+  await fillStart(page, { recipe: s.recipe, printer: s.printer, filament: s.filament });
+  await page.getByLabel("Printed on").fill("2026-12-20T09:30");
+  await page.getByRole("button", { name: "Start print" }).click();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  const [job] = await withDb((db) => db.select().from(printJobs).where(eq(printJobs.machineId, s.printerId)));
+  expect(job!.startedAt.toISOString()).toBe("2026-12-20T07:30:00.000Z");
+  await page.goto(`/print/${job!.id}`);
+  await page.getByLabel("Print time").fill("2");
+  await page.getByRole("button", { name: "Finish print" }).click();
+  await expect(page.getByText(/20 Dec 09:30 → 11:30/)).toBeVisible();
+  await checkPage(page);
+});
+
+test("J-21 Printed on in the future is refused on the field", async ({ page }, info) => {
+  const s = await setup(`j21-${info.project.name}`);
+  await page.goto("/print");
+  await fillStart(page, { recipe: s.recipe, printer: s.printer, filament: s.filament });
+  await page.getByLabel("Printed on").fill("2099-01-01T09:00");
+  await page.getByRole("button", { name: "Start print" }).click();
+  await expect(page.getByText("Printed on can't be in the future.")).toBeVisible();
+  await expect(page.getByLabel("Printed on")).toHaveValue("2099-01-01T09:00");
+});
