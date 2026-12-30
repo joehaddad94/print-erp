@@ -24,6 +24,8 @@ export const stockItemTypeEnum = pgEnum("stock_item_type", [
   "consumable",
   "finished_product",
   "printed_part",
+  // Dec 30: nozzles, belts, beds… bought on invoices, taken out when fitted to a machine.
+  "machine_part",
 ]);
 export const stockUnitEnum = pgEnum("stock_unit", ["grams", "pieces"]);
 export const adjustmentTypeEnum = pgEnum("adjustment_type", ["weigh_in", "count"]);
@@ -94,7 +96,8 @@ export const stockItems = pgTable(
       .where(sql`${t.productId} is not null and ${t.deletedAt} is null`),
     check(
       "stock_items_unit_matches_type",
-      sql`(${t.type} = 'filament' and ${t.unit} = 'grams') or (${t.type} in ('finished_product','printed_part') and ${t.unit} = 'pieces') or ${t.type} = 'consumable'`,
+      // ::text so the check can name machine_part in the same migration that adds it to the enum.
+      sql`(${t.type} = 'filament' and ${t.unit} = 'grams') or (${t.type}::text in ('finished_product','printed_part','machine_part') and ${t.unit} = 'pieces') or ${t.type} = 'consumable'`,
     ),
     check(
       "stock_items_product_link",

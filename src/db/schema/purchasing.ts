@@ -16,6 +16,8 @@ export const expenseCategoryEnum = pgEnum("expense_category", [
   "ads",
   "rent",
   "tools",
+  // Dec 30: a spare for a machine, bought into stock.
+  "machine_part",
 ]);
 
 export const paymentMethodEnum = pgEnum("payment_method", [

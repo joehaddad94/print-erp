@@ -1,33 +1,55 @@
-import { eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { ActionForm } from "@/components/form/action-form";
 import { NumberField, TextField } from "@/components/form/fields";
-import { Card, HistoryList, PageHeader, Panel } from "@/components/ui";
+import { FitPartForm, FittedPanel, FittedTable } from "@/components/machines/parts-fitted";
+import { Callout, Card, HistoryList, PageHeader, Panel } from "@/components/ui";
+import { Link } from "@/components/ui/link";
 import { db } from "@/db";
-import { stockItems } from "@/db/schema";
-import { requireUser } from "@/server/auth/session";
+import { machines, stockItems } from "@/db/schema";
+import { isOwner, requireUser } from "@/server/auth/session";
+import { partsFitted } from "@/server/machines/parts";
+import { onHand } from "@/server/stock/ledger";
 import { historyFor } from "@/server/edits/engine";
 import { saveStockItemAction } from "@/server/stock/actions";
 
 const s = (v: unknown) => (v == null ? "" : String(v));
 
 /** Edit a filament or packaging/other stock item (Dec 28). Products and parts are edited on their product. */
-export default async function StockItemPage({ params }: PageProps<"/stock/[id]">) {
-  await requireUser();
+export default async function StockItemPage({ params, searchParams }: PageProps<"/stock/[id]">) {
+  const me = await requireUser();
   const id = Number((await params).id);
+  const fittedNote = (await searchParams).fitted;
   const [item] = Number.isInteger(id) ? await db().select().from(stockItems).where(eq(stockItems.id, id)) : [];
   if (!item || item.deletedAt) notFound();
   if (item.productId != null) redirect(`/products/${item.productId}`);
   const filament = item.type === "filament";
   const unit = filament ? "g" : "pcs";
-  const history = await historyFor(db(), "stock_items", id);
+  const part = item.type === "machine_part";
+  const [history, fitted, have, machineOptions] = await Promise.all([
+    historyFor(db(), "stock_items", id),
+    part ? partsFitted(db(), { stockItemId: id }) : [],
+    part ? onHand(db(), id) : 0,
+    part
+      ? db()
+          .select({ value: machines.id, label: machines.name })
+          .from(machines)
+          .where(and(isNull(machines.deletedAt), eq(machines.status, "active")))
+          .orderBy(asc(machines.name))
+      : [],
+  ]);
   return (
     <div className="flex max-w-content flex-col gap-5">
       <PageHeader
         back={{ href: "/stock", label: "Stock" }}
         title={item.name}
-        description="Past prints, purchases and costs stay linked to this item and show the new name."
+        description={
+          part
+            ? `Machine part · ${have} in stock. Fit one when it goes into a machine; it leaves stock and is logged there.`
+            : "Past prints, purchases and costs stay linked to this item and show the new name."
+        }
       />
+      {typeof fittedNote === "string" ? <Callout tone="success">{fittedNote}</Callout> : null}
       <ActionForm
         key={item.updatedAt.toISOString()}
         action={saveStockItemAction.bind(null, id, filament)}
@@ -68,6 +90,36 @@ export default async function StockItemPage({ params }: PageProps<"/stock/[id]">
           </div>
         </Card>
       </ActionForm>
+      {part ? (
+        <>
+          <Card className="flex flex-col gap-4">
+            <h2 className="text-xs font-semibold tracking-wider text-ink-muted uppercase">Fit to a machine</h2>
+            {have <= 0 ? (
+              <p className="text-sm text-ink-muted">
+                None in stock.{" "}
+                <Link
+                  href="/purchases/new?category=machine_part"
+                  className="inline-flex min-h-tap items-center font-medium text-action underline lg:min-h-6"
+                >
+                  Add a purchase
+                </Link>{" "}
+                first.
+              </p>
+            ) : machineOptions.length ? (
+              <FitPartForm
+                fixed={{ stockItemId: id }}
+                options={machineOptions.map((m) => ({ value: String(m.value), label: m.label }))}
+                back="part"
+              />
+            ) : (
+              <p className="text-sm text-ink-muted">No active machines. Add one under Machines first.</p>
+            )}
+          </Card>
+          <FittedPanel rows={fitted}>
+            <FittedTable rows={fitted} show="machine" owner={isOwner(me)} back={`/stock/${id}`} />
+          </FittedPanel>
+        </>
+      ) : null}
       <Panel title="History" titleId="stock-item-history">
         <HistoryList entries={history} />
       </Panel>

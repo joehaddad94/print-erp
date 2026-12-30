@@ -42,7 +42,7 @@ export async function adjustStockAction(_p: FormState, fd: FormData): Promise<Fo
 
 const newItemSchema = z
   .object({
-    type: z.enum(["filament", "packaging", "other"]),
+    type: z.enum(["filament", "packaging", "machine_part", "other"]),
     material: f.optionalText(40),
     color: f.optionalText(60),
     name: f.optionalText(80),

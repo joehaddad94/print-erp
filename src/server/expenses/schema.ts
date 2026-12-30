@@ -4,6 +4,7 @@ import { f } from "@/server/form";
 export const EXPENSE_CATEGORIES = [
   "filament",
   "packaging",
+  "machine_part",
   "machine",
   "electricity",
   "internet",
@@ -15,7 +16,12 @@ export const EXPENSE_CATEGORIES = [
 ] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
 /** R7: purchases go into stock or become a machine; running costs don't. */
-export const PURCHASE_CATEGORIES = ["filament", "packaging", "machine"] as const satisfies readonly ExpenseCategory[];
+export const PURCHASE_CATEGORIES = [
+  "filament",
+  "packaging",
+  "machine_part",
+  "machine",
+] as const satisfies readonly ExpenseCategory[];
 export const RUNNING_CATEGORIES = [
   "electricity",
   "internet",
@@ -29,6 +35,7 @@ export const isPurchase = (c: ExpenseCategory) => (PURCHASE_CATEGORIES as readon
 export const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
   filament: "Filament",
   packaging: "Packaging",
+  machine_part: "Machine part",
   machine: "Machine or equipment",
   electricity: "Generator or electricity",
   internet: "Internet",
@@ -85,7 +92,7 @@ export const expenseSchema = z
     emptySpoolWeightG: f.optionalNumber("the empty spool weight", { min: 0 }),
     /** Optional maker; spacing is tidied here, spelling is matched to earlier brands on save. */
     brand: z.preprocess((v) => (typeof v === "string" ? v.replace(/\s+/g, " ") : v), f.optionalText(60)),
-    // packaging purchase
+    // packaging or machine part purchase (both are pieces in stock)
     packagingId: f.optionalId(),
     newPackagingName: f.optionalText(80),
     pieces: f.optionalNumber("the number of pieces", { positive: true }),
@@ -114,10 +121,15 @@ export const expenseSchema = z
         if (v.filamentId == null && (!v.newMaterial || !v.newColor))
           need("filamentId", "Choose a filament or enter a new material and colour");
       }
-      if (v.category === "packaging") {
+      if (v.category === "packaging" || v.category === "machine_part") {
         if (v.pieces == null) need("pieces", "Enter how many pieces");
         if (v.packagingId == null && !v.newPackagingName)
-          need("packagingId", "Choose a packaging item or name a new one");
+          need(
+            "packagingId",
+            v.category === "packaging"
+              ? "Choose a packaging item or name a new one"
+              : "Choose a machine part or name a new one",
+          );
       }
       if (v.category === "machine" && !v.machineName) need("machineName", "Name the machine");
     },

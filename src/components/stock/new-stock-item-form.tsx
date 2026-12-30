@@ -9,6 +9,7 @@ import { createStockItemAction } from "@/server/stock/actions";
 const TYPES = [
   { value: "filament", label: "Filament" },
   { value: "packaging", label: "Packaging" },
+  { value: "machine_part", label: "Machine part" },
   { value: "other", label: "Other stock" },
 ];
 const MATERIALS = ["PLA", "PETG", "TPU", "ABS", "ASA", "Other"].map((m) => ({ value: m, label: m }));
@@ -49,7 +50,13 @@ function TypedFields({ initial }: { initial: string }) {
           <TextField
             name="name"
             label="Name"
-            placeholder={type === "packaging" ? "Large box 30 × 20 cm" : "Magnets 6 × 3 mm"}
+            placeholder={
+              type === "packaging"
+                ? "Large box 30 × 20 cm"
+                : type === "machine_part"
+                  ? "Nozzle 0.4 mm"
+                  : "Magnets 6 × 3 mm"
+            }
           />
         )}
         <div className="grid grid-cols-2 gap-3">

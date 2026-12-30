@@ -3,6 +3,7 @@ import { check, index, integer, pgEnum, pgTable, timestamp } from "drizzle-orm/p
 import { baseColumns, qty, usd } from "./_common";
 import { adjustments, assemblies, stockItems } from "./inventory";
 import { printJobFilaments, printJobItems, printJobs } from "./printing";
+import { machines } from "./machines";
 import { expenses } from "./purchasing";
 import { orderItems } from "./sales";
 
@@ -15,6 +16,8 @@ export const movementReasonEnum = pgEnum("movement_reason", [
   "weigh_in",
   "count",
   "waste",
+  // Dec 30: a machine part taken out of stock and fitted to a machine (machine_id says which).
+  "fitted",
 ]);
 
 /** The only source of quantities, and of average cost (D23, D38). */
@@ -35,6 +38,8 @@ export const stockMovements = pgTable(
     orderItemId: integer("order_item_id").references(() => orderItems.id),
     adjustmentId: integer("adjustment_id").references(() => adjustments.id),
     expenseId: integer("expense_id").references(() => expenses.id),
+    /** reason = fitted: the machine the part went into (Dec 30). */
+    machineId: integer("machine_id").references(() => machines.id),
     /** On every movement that adds pieces or grams (USD per piece or per gram). */
     unitCostUsd: usd("unit_cost_usd"),
     labourMinutesPerUnit: qty("labour_minutes_per_unit"),
@@ -43,6 +48,7 @@ export const stockMovements = pgTable(
   },
   (t) => [
     index("stock_movements_item_time_idx").on(t.stockItemId, t.movedAt),
+    index("stock_movements_machine_idx").on(t.machineId),
     check("stock_movements_amount_not_zero", sql`${t.amount} <> 0`),
     check(
       "stock_movements_in_has_cost",
