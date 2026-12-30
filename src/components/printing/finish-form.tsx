@@ -29,6 +29,8 @@ type Item = {
 type Filament = {
   id: number;
   name: string;
+  /** The stock item (Edit: lets the line be moved to another filament). */
+  filamentId?: number;
   /** Grams the file (or override) planned for this filament. */ fileGrams?: number | null;
 };
 export type FinishDefaults = {
@@ -65,6 +67,7 @@ export function FinishForm({
   submitLabel,
   cancelHref = "/",
   products,
+  filamentChoices,
   platesLeft = 0,
 }: {
   action: (prev: FormState, fd: FormData) => Promise<FormState>;
@@ -77,6 +80,8 @@ export function FinishForm({
   cancelHref?: string;
   /** Edit only: lets each line go to stock as another product (a print logged under the wrong one). */
   products?: { id: number; name: string }[];
+  /** Edit only: lets each filament line be moved to another filament (logged on the wrong one). */
+  filamentChoices?: { id: number; name: string }[];
   /** Plates still to print after this one (Start "Plates", Dec 15). */
   platesLeft?: number;
 }) {
@@ -396,7 +401,28 @@ export function FinishForm({
             const used = stoppedGrams(job.filaments, job.parts ?? null, stoppedPct).get(f.id);
             const file = f.fileGrams != null ? grams(used ?? (f.fileGrams * stoppedPct) / 100) : null;
             return (
-              <div key={f.id} className="sm:max-w-sm">
+              <div key={f.id} className="flex flex-col gap-2 sm:max-w-sm">
+                {filamentChoices && f.filamentId ? (
+                  <Field
+                    id={fid(`filament-${f.id}`)}
+                    label="Filament"
+                    hint="Logged on the wrong one? Pick the right one: the grams move to it and the cost uses its price."
+                    error={err(`filament-${f.id}`)}
+                  >
+                    <select
+                      id={fid(`filament-${f.id}`)}
+                      name={`filament-${f.id}`}
+                      defaultValue={v(`filament-${f.id}`, String(f.filamentId))}
+                      className="control w-full min-w-0 truncate pr-8"
+                    >
+                      {filamentChoices.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                ) : null}
                 <Field
                   id={fid(`weighed-${f.id}`)}
                   label={`${f.name}, weighed after`}

@@ -27,6 +27,9 @@ const STATUS: Record<JobStatus, { label: string; tone: "info" | "success" | "war
 };
 const STATUSES = Object.keys(STATUS) as JobStatus[];
 
+/** Prints shown at once (Dec 30): every print was sent, about 8 KB each, 12 MB for 1,505. */
+const PAGE = 50;
+
 const TZ = "Asia/Beirut";
 const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
 const time = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: TZ });
@@ -106,6 +109,16 @@ export default async function PrintsPage({ searchParams }: PageProps<"/prints">)
       matches(q?.replace(/^#/, ""), String(j.id), j.title, j.recipeName, j.itemsText, j.machineName, j.failureReason),
   );
   const rows = view ? found.filter((j) => j.status === view) : found;
+  // Search and filters look through every print; only the first `shown` rows are sent.
+  const asked = typeof sp.show === "string" ? Number(sp.show) : PAGE;
+  const shown = Number.isInteger(asked) && asked > PAGE ? Math.ceil(asked / PAGE) * PAGE : PAGE;
+  const more = Math.max(0, rows.length - shown);
+  const moreHref = `/prints?${new URLSearchParams({
+    ...(q ? { q } : {}),
+    ...(view ? { status: view } : {}),
+    ...(printer ? { printer } : {}),
+    show: String(shown + PAGE),
+  }).toString()}`;
   const title = view ? `${STATUS[view].label} prints` : "All prints";
   return (
     <div className="flex flex-col gap-5">
@@ -163,7 +176,7 @@ export default async function PrintsPage({ searchParams }: PageProps<"/prints">)
               id="prints"
               label="Prints"
               columns={columns}
-              rows={rows}
+              rows={rows.slice(0, shown)}
               rowKey={(j) => j.id}
               rowHref={(j) => `/print/${j.id}`}
               empty={q ? `Nothing matches “${q}”.` : "No prints here."}
@@ -180,6 +193,16 @@ export default async function PrintsPage({ searchParams }: PageProps<"/prints">)
               })}
             />
           </Panel>
+          {more > 0 ? (
+            <div className="flex flex-col items-center gap-1">
+              <Link href={moreHref} scroll={false} className={buttonClass("secondary")}>
+                Show {Math.min(PAGE, more)} more
+              </Link>
+              <p className="text-xs text-ink-muted">
+                Showing {shown} of {rows.length}. Search finds any print.
+              </p>
+            </div>
+          ) : null}
         </>
       )}
     </div>

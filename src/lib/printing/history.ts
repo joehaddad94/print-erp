@@ -12,10 +12,19 @@ export type PrintEditRow = {
   lineName?: string | null;
   /** Names of products by id, for a product change. */
   productNames?: Record<number, string>;
+  /** Names of filaments by id, for a filament change. */
+  filamentNames?: Record<number, string>;
 };
 
 /** Worked out from the other fields on every save: shown through the job cost instead. */
-const DERIVED = new Set(["cost_share_usd", "grams_share", "unit_cost_usd", "waste_cost_usd", "grams_source"]);
+const DERIVED = new Set([
+  "cost_share_usd",
+  "grams_share",
+  "unit_cost_usd",
+  "waste_cost_usd",
+  "grams_source",
+  "cost_per_gram_usd",
+]);
 
 const LABELS: Record<string, string> = {
   hours: "Print time",
@@ -26,6 +35,7 @@ const LABELS: Record<string, string> = {
   job_cost_usd: "Job cost",
   qty_good: "Good pieces",
   product_id: "Product",
+  filament_id: "Filament",
   color: "Colour",
   grams_used: "Filament used",
   weighed_grams: "Weighed",
@@ -39,12 +49,18 @@ const HOURS_SOURCE: Record<string, string> = {
 
 const round = (n: number, dp = 2) => String(Number(n.toFixed(dp)));
 
-function value(field: string, v: unknown, productNames: Record<number, string> = {}): string {
+function value(
+  field: string,
+  v: unknown,
+  productNames: Record<number, string> = {},
+  filamentNames: Record<number, string> = {},
+): string {
   if (v == null || v === "") return "—";
   if (typeof v === "boolean") return v ? "Yes" : "No";
   const n =
     typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)) ? Number(v) : null;
   if (field === "product_id" && n != null) return productNames[n] ?? `#${n}`;
+  if (field === "filament_id" && n != null) return filamentNames[n] ?? `#${n}`;
   if (field === "hours_source") return HOURS_SOURCE[String(v)] ?? String(v);
   if (n == null) return String(v);
   if (field === "job_cost_usd") return `$${n.toFixed(2)}`;
@@ -59,8 +75,8 @@ export function describePrintEdit(r: PrintEditRow): { label: string; from: strin
   if (DERIVED.has(r.field) || r.field === "deleted_at" || r.field === "*") return null;
   const base = LABELS[r.field] ?? r.field.charAt(0).toUpperCase() + r.field.slice(1).replace(/_/g, " ");
   const label = r.lineName && r.tableName !== "print_jobs" ? `${base} · ${r.lineName}` : base;
-  const from = value(r.field, r.oldValue, r.productNames);
-  const to = value(r.field, r.newValue, r.productNames);
+  const from = value(r.field, r.oldValue, r.productNames, r.filamentNames);
+  const to = value(r.field, r.newValue, r.productNames, r.filamentNames);
   if (from === to) return null;
   return { label, from, to };
 }

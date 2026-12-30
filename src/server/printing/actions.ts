@@ -160,6 +160,7 @@ function parseFinish(
   const good: Record<number, number> = {};
   const weighed: Record<number, number | null> = {};
   const products: Record<number, number> = {};
+  const filaments: Record<number, number> = {};
   const colours: Record<number, string | null> = {};
   for (const [k, raw] of Object.entries(values)) {
     // Colour per plate line (Dec 28): "colour-<lineId>", "" = no colour.
@@ -175,6 +176,11 @@ function parseFinish(
       if (!Number.isInteger(n) || n <= 0) fieldErrors[k] = "Choose a product";
       else products[Number(k.slice(8))] = n;
     }
+    if (k.startsWith("filament-")) {
+      const n = Number(text);
+      if (!Number.isInteger(n) || n <= 0) fieldErrors[k] = "Choose a filament";
+      else filaments[Number(k.slice(9))] = n;
+    }
     if (k.startsWith("weighed-")) {
       if (text === "") weighed[Number(k.slice(8))] = null;
       else if (!(Number(text) >= 0)) fieldErrors[k] = "Enter grams as a number";
@@ -183,7 +189,7 @@ function parseFinish(
   }
   if (!v.ok || Object.keys(fieldErrors).length)
     return { ok: false, state: { fieldErrors, values, version: Date.now() } };
-  return { ok: true, data: { ...v.data, good, weighed, products, colours } };
+  return { ok: true, data: { ...v.data, good, weighed, products, colours, filaments } };
 }
 
 export async function finishPrintAction(id: number, _prev: FormState, fd: FormData): Promise<FormState> {
