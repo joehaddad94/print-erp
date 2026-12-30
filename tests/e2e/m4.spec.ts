@@ -40,12 +40,12 @@ test("J-01/J-02 golden path on the phone: Start → Finish with untouched time �
   await page.getByRole("button", { name: "Same as G-code" }).click();
   await expect(page.getByText(/Same as G-code \(confirmed\)/)).toBeVisible();
   await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText(/hours source gcode_estimate → confirmed/)).toBeVisible();
+  await expect(page.getByText(/Print time from G-code estimate → Same as G-code/)).toBeVisible();
   await page.getByRole("link", { name: "Edit" }).click();
   await page.getByLabel("Print time").fill("2");
   await expect(page.getByText(/Entered by you/)).toBeVisible();
   await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText(/hours source confirmed → entered/)).toBeVisible();
+  await expect(page.getByText(/Print time from Same as G-code → Entered by you/)).toBeVisible();
 });
 
 test("J-03 busy printer: Start shows the busy message and a Finish link", async ({ page }, info) => {

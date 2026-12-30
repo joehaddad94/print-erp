@@ -342,7 +342,9 @@ test.describe("prints", () => {
     await expect(page.getByTestId("live-cost")).toContainText("nothing to stock");
     await page.getByRole("button", { name: "Finish print" }).click();
     await expect(page.getByRole("heading", { name: / ×\d+$/ })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Cost" })).toContainText(/Waste\s*\$/);
+    await expect(page.getByRole("region", { name: "Cost" })).toContainText(/Waste, already in the job cost\s*\$/);
+    // Audit Dec 30: a print with no good pieces says Failed on its own page, like the Prints list.
+    await expect(page.locator("header, main").getByText("Failed", { exact: true }).first()).toBeVisible();
     await page.goto("/stock");
     await expect(page.locator(":is(tr, li):visible").filter({ hasText: s.recipe.replace(" · v1", "") })).toHaveCount(0);
   });

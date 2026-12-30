@@ -124,6 +124,11 @@ export default async function PrintsPage({ searchParams }: PageProps<"/prints">)
           edited on its own.
         </p>
       ) : null}
+      {sp.deleted === "gone" ? (
+        <p role="status" className="rounded-md bg-info-bg px-3 py-2 text-sm text-ink">
+          That print was already deleted. Change history keeps a copy you can restore.
+        </p>
+      ) : null}
       {sp.deleted === "1" ? (
         <p role="status" className="rounded-md bg-success-bg px-3 py-2 text-sm text-success">
           Print deleted. Change history keeps a copy you can restore.

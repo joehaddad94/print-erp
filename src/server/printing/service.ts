@@ -15,7 +15,7 @@ import {
   stockMovements,
 } from "@/db/schema";
 import { NEW_PRINT_FAILURE_METHOD, labourMinutesPerPiece, machineCostPerHour, type MissingInput } from "@/lib/cost";
-import { lastEdited, softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
+import { softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
 import { allocate, fitColourReservations } from "@/server/orders/allocate";
 import { isLow } from "@/lib/filament";
 import { appDefaults, currentSettings } from "@/server/settings/service";
@@ -40,6 +40,7 @@ import {
 } from "@/server/recipes/service";
 import { gramsByFilament, printAgainPlan } from "@/lib/filament-split";
 import { computeFinish, type FinishResult, type JobForFinish } from "./compute";
+import { printsEditedAt } from "./history";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -47,6 +48,8 @@ export class PrintError extends Error {
   constructor(
     message: string,
     readonly missing?: MissingInput[],
+    /** The form field the message belongs to, e.g. "good-12". */
+    readonly field?: string,
   ) {
     super(message);
     this.name = "PrintError";
@@ -166,9 +169,9 @@ export async function listJobs(db: Db) {
     .innerJoin(recipes, eq(recipes.id, printJobs.recipeId))
     .where(isNull(printJobs.deletedAt))
     .orderBy(desc(printJobs.startedAt), desc(printJobs.id));
-  const edited = await lastEdited(
+  // Edits of a plate or filament line count too (audit Dec 30), not only the print's own row.
+  const edited = await printsEditedAt(
     db,
-    "print_jobs",
     rows.map((r) => r.id),
   );
   return rows.map((r) => ({
@@ -519,14 +522,18 @@ async function clearPlatesLeft(tx: Tx, jobId: number) {
  * as copies in the same go (Joe, Dec 15: "give me the option to finish all of them").
  */
 export async function finishAll(db: Db, jobId: number, input: FinishFormInput, now = new Date()) {
-  const result = await finishJob(db, jobId, input, now);
-  const job = (await getJob(db, jobId))!;
-  const left = platesLeft(job);
-  if (left > 0) {
-    await logCopies(db, jobId, left);
-    await db.transaction((tx) => clearPlatesLeft(tx, jobId));
-  }
-  return result;
+  // One transaction (audit Dec 30): a failure logging the copies no longer leaves the print finished
+  // while the screen says nothing was recorded.
+  return db.transaction(async (tx) => {
+    const result = await finishJobIn(tx, jobId, input, now);
+    const job = (await getJob(tx, jobId))!;
+    const left = platesLeft(job);
+    if (left > 0) {
+      await logCopiesIn(tx, jobId, left);
+      await clearPlatesLeft(tx, jobId);
+    }
+    return result;
+  });
 }
 
 /**
@@ -674,6 +681,19 @@ export function jobForFinish(job: Job): JobForFinish {
   };
 }
 
+/** Good pieces can't be more than were on the plate (audit Dec 30: "6 of 5" was quietly saved as 5). */
+function checkGood(job: Job, input: FinishFormInput) {
+  for (const i of job.items) {
+    const g = input.good[i.line.id];
+    if (g != null && g > i.line.qtyPlanned)
+      throw new PrintError(
+        `Only ${i.line.qtyPlanned} ${i.productName} ${i.line.qtyPlanned === 1 ? "was" : "were"} on the plate.`,
+        undefined,
+        `good-${i.line.id}`,
+      );
+  }
+}
+
 export type FinishFormInput = {
   hours: number;
   hoursSource: "gcode_estimate" | "confirmed" | "entered";
@@ -699,7 +719,11 @@ async function productStockItem(tx: Tx, line: { productId: number; color: string
  * Refuses to save while cost inputs are still missing, naming each one.
  */
 export async function finishJob(db: Db, jobId: number, input: FinishFormInput, now = new Date()) {
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => finishJobIn(tx, jobId, input, now));
+}
+
+async function finishJobIn(tx: Tx, jobId: number, input: FinishFormInput, now: Date) {
+  {
     await tx.select({ id: printJobs.id }).from(printJobs).where(eq(printJobs.id, jobId)).for("update");
     let job = await getJob(tx, jobId);
     if (!job) throw new PrintError("That print no longer exists.");
@@ -728,6 +752,7 @@ export async function finishJob(db: Db, jobId: number, input: FinishFormInput, n
         .where(eq(printJobItems.id, line.line.id));
     }
     job = (await getJob(tx, jobId))!;
+    checkGood(job, input);
 
     const planned = jobForFinish(job);
     const result = computeFinish(planned, input);
@@ -754,7 +779,7 @@ export async function finishJob(db: Db, jobId: number, input: FinishFormInput, n
       .where(eq(printJobs.id, jobId));
     await writeLines(tx, job, result, now);
     return result;
-  });
+  }
 }
 
 async function writeLines(tx: Tx, job: Job, result: Extract<FinishResult, { complete: true }>, at: Date) {
@@ -815,7 +840,11 @@ export const MAX_COPIES = 50;
 export async function logCopies(db: Db, jobId: number, copies: number): Promise<number[]> {
   if (!Number.isInteger(copies) || copies < 1 || copies > MAX_COPIES)
     throw new PrintError(`Enter how many times, from 1 to ${MAX_COPIES}.`);
-  return db.transaction(async (tx) => {
+  return db.transaction((tx) => logCopiesIn(tx, jobId, copies));
+}
+
+async function logCopiesIn(tx: Tx, jobId: number, copies: number): Promise<number[]> {
+  {
     const job = await getJob(tx, jobId);
     if (!job) throw new PrintError("That print no longer exists.");
     if (!job.finishedAt || job.hours == null) throw new PrintError("Finish this print first, then log it again.");
@@ -926,7 +955,7 @@ export async function logCopies(db: Db, jobId: number, copies: number): Promise<
     for (const id of touched) await replayAverages(tx, id);
     for (const productId of new Set(job.items.map((l) => l.line.productId))) await allocate(tx, productId);
     return ids;
-  });
+  }
 }
 
 /**
@@ -938,6 +967,7 @@ export async function editFinishedJob(db: Db, jobId: number, input: FinishFormIn
     const job = await getJob(tx, jobId);
     if (!job) throw new PrintError("That print no longer exists.");
     if (!job.finishedAt) throw new PrintError("This print isn't finished yet.");
+    checkGood(job, input);
     const result = computeFinish(jobForFinish(job), input);
     if (!result.complete) throw new PrintError(`Cost can't be worked out. Add ${missingText(result.missing)}.`);
     const log = { userId };
