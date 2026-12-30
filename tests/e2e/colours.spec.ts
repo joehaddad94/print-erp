@@ -129,7 +129,9 @@ test("CO-02 Change colour gives old stock its colour; Stock shows a row per colo
   await checkPage(page);
   await shot(page, "product_change-colour");
   await page.goto("/stock?show=products");
-  await expect(page.getByText(`${s.name} · Red`).locator("visible=true").first()).toBeVisible();
+  // Desktop shows "Name · Red" in the row; phones show the name with the colour underneath.
+  const red = page.locator(":is(tr, li):visible").filter({ hasText: s.name }).filter({ hasText: "Red" });
+  await expect(red.first()).toBeVisible();
   await checkPage(page);
   await shot(page, "stock_colours");
 });

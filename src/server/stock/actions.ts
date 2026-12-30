@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { eq } from "drizzle-orm";
 import { db } from "@/db";
+import { stockItems } from "@/db/schema";
 import { requireOwner, requireUser } from "@/server/auth/session";
 import { f, failure, formValues, validate, type FormState } from "@/server/form";
 import { ADJUST_REASONS, AdjustError, adjustStock, moveColour } from "./adjust";
@@ -14,6 +16,8 @@ const schema = z.object({
   mode: z.enum(["weigh", "count", "delta"]),
   scaleG: f.optionalNumber("the scale reading", { min: 0 }),
   emptySpoolG: f.optionalNumber("the empty spool weight", { min: 0 }),
+  spools: f.optionalNumber("the number of spools", { positive: true }),
+  price: f.optionalNumber("the price paid", { min: 0 }),
   count: f.optionalNumber("what you have now", { min: 0 }),
   delta: f.optionalNumber("the change"),
   reason: z.enum(ADJUST_REASONS),
@@ -27,7 +31,14 @@ export async function adjustStockAction(_p: FormState, fd: FormData): Promise<Fo
   const v = validate(schema, values);
   if (!v.ok) return v.state;
   try {
-    const r = await adjustStock(db(), v.data, me.id);
+    const { price, ...rest } = v.data;
+    const [it] = await db()
+      .select({ unit: stockItems.unit })
+      .from(stockItems)
+      .where(eq(stockItems.id, rest.stockItemId));
+    // Price is typed per kg for filament, per piece otherwise.
+    const unitCostUsd = price == null ? null : it?.unit === "grams" ? price / 1000 : price;
+    const r = await adjustStock(db(), { ...rest, unitCostUsd }, me.id);
     const u = r.unit === "grams" ? " g" : "";
     const n = (x: number) => Number(x.toFixed(1)).toLocaleString("en-US");
     for (const p of ["/", "/stock", "/history", "/print", "/orders"]) revalidatePath(p);

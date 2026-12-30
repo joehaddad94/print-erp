@@ -110,4 +110,39 @@ describe("R6 Adjust stock", () => {
       await e(adjustStock(db, { stockItemId: pla, mode: "count", count: 180, reason: "Counted", note: null })),
     ).toMatch(/already/);
   });
+
+  it("weigh two open spools: each spool's empty weight comes off (D23)", async () => {
+    const r = await adjustStock(db, {
+      stockItemId: pla,
+      mode: "weigh",
+      scaleG: 1400,
+      emptySpoolG: 250,
+      spools: 2,
+      reason: "Weighed",
+      note: null,
+    });
+    expect(r).toMatchObject({ expected: 180, measured: 900, difference: 720 });
+    const [a] = await db.select().from(adjustments);
+    expect(a!.spoolsWeighed).toBe(2);
+  });
+
+  it("adding to an item with no price asks for one, then costs it at that price", async () => {
+    const [g] = await db.insert(stockItems).values({ name: "PLA Green", type: "filament", unit: "grams" }).returning();
+    await expect(
+      adjustStock(db, { stockItemId: g!.id, mode: "count", count: 800, reason: "Counted", note: null }),
+    ).rejects.toThrow(/no price yet/);
+    await adjustStock(db, {
+      stockItemId: g!.id,
+      mode: "count",
+      count: 800,
+      unitCostUsd: 0.019,
+      reason: "Counted",
+      note: null,
+    });
+    expect(await onHand(db, g!.id)).toBe(800);
+    expect(await currentAverage(db, g!.id)).toBeCloseTo(0.019, 6);
+    // An item that has a price keeps its average; no price needed.
+    await adjustStock(db, { stockItemId: pla, mode: "delta", delta: 20, reason: "Found", note: null });
+    expect(await currentAverage(db, pla)).toBeCloseTo(0.0175, 6);
+  });
 });

@@ -3,7 +3,7 @@ import { orderItems, orders, products } from "@/db/schema";
 import { addPart, stockFor } from "@/server/assembly/service";
 import { recordMovement } from "@/server/stock/ledger";
 import { withDb } from "./db";
-import { checkPage, editInline, login, pickIn } from "./helpers";
+import { checkPage, editInline, login, pickIn, stockCount } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await login(page);
@@ -37,9 +37,9 @@ test("B-02 short parts warn but the save is allowed; negative stock shows in red
 
   await page.goto("/stock");
   const leg = page.locator(":is(tr, li):visible").filter({ hasText: `Leg ${tag}` });
-  await expect(leg).toContainText("-1 pcs");
-  await expect(leg.locator(".text-danger")).toBeVisible();
-  await expect(page.locator(":is(tr, li):visible").filter({ hasText: `Stand ${tag}` })).toContainText("2 pcs");
+  await expect(stockCount(page, `Leg ${tag}`)).toHaveText("−1");
+  await expect(leg.locator(".text-danger").first()).toBeVisible();
+  await expect(stockCount(page, `Stand ${tag}`)).toHaveText("2");
   await checkPage(page);
 });
 
@@ -131,7 +131,7 @@ test("P-DEL owner deletes a product with stock; Change history restores it with 
     .click();
   await expect(page.getByText("Restored. The undo is logged below too.")).toBeVisible();
   await page.goto("/stock");
-  await expect(page.locator(":is(tr, li):visible").filter({ hasText: name })).toContainText("2 pcs");
+  await expect(stockCount(page, name)).toHaveText("2");
 });
 
 test("P-DEL a product on an open order can't be deleted: the dialog says why", async ({ page }, info) => {
