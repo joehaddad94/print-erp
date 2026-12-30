@@ -107,7 +107,8 @@ export async function updatePurchase(db: Db, id: number, e: PurchaseEdit, userId
           emptySpoolWeightG: null,
           packagingId: null,
           newPackagingName: null,
-          pieces: l.category === "packaging" || l.category === "machine_part" ? qty : null,
+          pieces:
+            l.category === "packaging" || l.category === "machine_part" || l.category === "other_stock" ? qty : null,
           machineName: null,
           machineModel: null,
           machineNozzleMm: null,

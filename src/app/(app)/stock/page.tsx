@@ -18,6 +18,7 @@ const GROUPS = [
   { type: "filament", key: "filament", title: "Filament", item: "Filament" },
   { type: "consumable", key: "packaging", title: "Packaging", item: "Item" },
   { type: "machine_part", key: "machine-parts", title: "Machine parts", item: "Part" },
+  { type: "other", key: "other", title: "Other", item: "Item" },
 ] as const;
 
 const usd = (n: number) => formatMoney(n, "USD");

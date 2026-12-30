@@ -8,7 +8,7 @@ import { currentAverage, recordMovement, replayAverages } from "@/server/stock/l
 import { isPurchase, type ExpenseCategory, type ExpenseInput } from "./schema";
 
 /** Purchases counted in pieces: packaging boxes and machine parts. */
-const isPieces = (c: ExpenseCategory) => c === "packaging" || c === "machine_part";
+const isPieces = (c: ExpenseCategory) => c === "packaging" || c === "machine_part" || c === "other_stock";
 
 type Db = PostgresJsDatabase<typeof schema> | Tx;
 
@@ -117,14 +117,14 @@ export async function createExpense(db: Db, i: ExpenseInput, opts: { purchaseId?
       });
     }
 
-    if (i.category === "packaging" || i.category === "machine_part") {
+    if (isPieces(i.category)) {
       let itemId = i.packagingId;
       if (itemId == null) {
         const [item] = await tx
           .insert(stockItems)
           .values({
             name: i.newPackagingName!.replace(/\s+/g, " ").trim(),
-            type: i.category === "packaging" ? "consumable" : "machine_part",
+            type: i.category === "packaging" ? "consumable" : i.category === "other_stock" ? "other" : "machine_part",
             unit: "pieces",
           })
           .returning();
@@ -321,7 +321,9 @@ export async function purchaseStockOptions(db: Db) {
     })
     .from(stockItems)
     .leftJoin(stockAvailable, eq(stockAvailable.stockItemId, stockItems.id))
-    .where(and(isNull(stockItems.deletedAt), inArray(stockItems.type, ["filament", "consumable", "machine_part"])))
+    .where(
+      and(isNull(stockItems.deletedAt), inArray(stockItems.type, ["filament", "consumable", "machine_part", "other"])),
+    )
     .orderBy(asc(stockItems.name));
   return Promise.all(rows.map(async (r) => ({ ...r, avgCostUsd: await currentAverage(db, r.id) })));
 }

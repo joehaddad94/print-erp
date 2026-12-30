@@ -40,11 +40,13 @@ const CATEGORY_OF: Record<string, string> = {
   filament: "filament",
   consumable: "packaging",
   machine_part: "machine_part",
+  other: "other_stock",
 };
 const GROUP_OF: Record<string, string> = {
   filament: "Filament",
   consumable: "Packaging",
   machine_part: "Machine parts",
+  other: "Other stock",
 };
 
 /** One item on the invoice, as the form tracks it. Field names carry its key: `grams.2`. */
@@ -83,7 +85,9 @@ export function PurchaseForm({
       itemId: preset || null,
       creating: false,
       newType:
-        defaults.category === "packaging" || defaults.category === "machine_part" ? defaults.category : "filament",
+        defaults.category === "packaging" || defaults.category === "machine_part" || defaults.category === "other_stock"
+          ? defaults.category
+          : "filament",
     },
   ]);
   const [vals, setVals] = useState<Record<string, string>>({ currency: addTo?.currency ?? defaults.currency ?? "USD" });
@@ -282,6 +286,7 @@ function LineCard({
               { value: "filament", label: "Filament" },
               { value: "packaging", label: "Packaging" },
               { value: "machine_part", label: "Machine part" },
+              { value: "other_stock", label: "Other stock" },
             ]}
             onValueChange={(v) => onChange({ newType: v })}
           />
@@ -301,7 +306,13 @@ function LineCard({
             <TextField
               name={n("newPackagingName")}
               label="New item name"
-              placeholder={line.newType === "machine_part" ? "Nozzle 0.4 mm" : "Small box"}
+              placeholder={
+                line.newType === "machine_part"
+                  ? "Nozzle 0.4 mm"
+                  : line.newType === "other_stock"
+                    ? "Magnets 6 × 3 mm"
+                    : "Small box"
+              }
             />
           )}
           <Button variant="quiet" className="self-start" onClick={() => onChange({ creating: false })}>
@@ -312,7 +323,7 @@ function LineCard({
         <SearchPicker
           name={n(filament ? "filamentId" : "packagingId")}
           label="What did you buy?"
-          placeholder="Search filament, packaging or machine parts"
+          placeholder="Search filament, packaging, parts or other stock"
           value={line.itemId}
           onChange={(id) => onChange({ itemId: id })}
           error={errors[n("filamentId")] ?? errors[n("packagingId")] ?? errors[n("category")]}

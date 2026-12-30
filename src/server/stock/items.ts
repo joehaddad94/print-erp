@@ -1,7 +1,7 @@
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
-import { stockItems } from "@/db/schema";
+import { expenses, products, stockItems } from "@/db/schema";
 import { updateLogged, type Tx } from "@/server/edits/engine";
 import { colourItem } from "./colours";
 import { recordMovement } from "./ledger";
@@ -52,7 +52,13 @@ export async function createStockItem(db: Db, i: NewStockItem) {
       .insert(stockItems)
       .values({
         name,
-        type: filament ? "filament" : i.type === "machine_part" ? "machine_part" : "consumable",
+        type: filament
+          ? "filament"
+          : i.type === "machine_part"
+            ? "machine_part"
+            : i.type === "other"
+              ? "other"
+              : "consumable",
         unit: filament ? "grams" : "pieces",
         material: filament ? i.material : null,
         color: filament ? i.color : null,
@@ -79,6 +85,8 @@ export type StockItemEdit = {
   name: string | null;
   reorderLevel: number | null;
   emptySpoolWeightG: number | null;
+  /** Packaging or other stock (Dec 30, Joe): re-tag an item once. Ignored for other types. */
+  kind?: "consumable" | "other" | null;
 };
 
 /**
@@ -101,6 +109,39 @@ export async function updateStockItem(db: Db, id: number, i: StockItemEdit, user
       .where(and(isNull(stockItems.deletedAt), ne(stockItems.id, id), sql`lower(${stockItems.name}) = lower(${name})`))
       .limit(1);
     if (dup) throw new StockItemError(`“${name}” is already in stock.`);
+    const retag =
+      (item.type === "consumable" || item.type === "other") && i.kind != null && i.kind !== item.type ? i.kind : null;
+    if (retag === "other") {
+      const boxes = await tx
+        .select({ name: products.name })
+        .from(products)
+        .where(and(eq(products.packagingItemId, id), isNull(products.deletedAt)));
+      if (boxes.length)
+        throw new StockItemError(
+          `${item.name} is the packaging for ${boxes.map((b) => b.name).join(", ")}. Pick another box there first.`,
+        );
+    }
+    if (retag) {
+      // Its purchase lines follow, so Purchases files them under the right kind.
+      const lines = await tx
+        .select({ id: expenses.id })
+        .from(expenses)
+        .where(
+          and(
+            eq(expenses.stockItemId, id),
+            isNull(expenses.deletedAt),
+            inArray(expenses.category, ["packaging", "other_stock"]),
+          ),
+        );
+      for (const l of lines)
+        await updateLogged(
+          tx,
+          expenses,
+          l.id,
+          { category: retag === "other" ? "other_stock" : "packaging" },
+          { userId },
+        );
+    }
     await updateLogged(
       tx,
       stockItems,
@@ -113,7 +154,7 @@ export async function updateStockItem(db: Db, id: number, i: StockItemEdit, user
             reorderLevel: i.reorderLevel,
             emptySpoolWeightG: i.emptySpoolWeightG,
           }
-        : { name, reorderLevel: i.reorderLevel },
+        : { name, reorderLevel: i.reorderLevel, ...(retag ? { type: retag } : {}) },
       { userId },
     );
     return { name };

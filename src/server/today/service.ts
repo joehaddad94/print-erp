@@ -106,7 +106,12 @@ export async function needsYou(db: Db, now = new Date()): Promise<NeedsYou[]> {
         reorderLevel: stockItems.reorderLevel,
       })
       .from(stockItems)
-      .where(and(inArray(stockItems.type, ["filament", "consumable", "machine_part"]), isNull(stockItems.deletedAt))),
+      .where(
+        and(
+          inArray(stockItems.type, ["filament", "consumable", "machine_part", "other"]),
+          isNull(stockItems.deletedAt),
+        ),
+      ),
   ]);
   const { lowFilamentG } = await appDefaults(db);
   const out: (NeedsYou & { rank: number })[] = [];

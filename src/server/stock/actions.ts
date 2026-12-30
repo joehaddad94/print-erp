@@ -92,6 +92,7 @@ const editItemSchema = z.object({
   name: f.optionalText(80),
   reorderLevel: f.optionalNumber("the warning level", { min: 0 }),
   emptySpoolWeightG: f.optionalNumber("the empty spool weight", { min: 0 }),
+  kind: z.enum(["consumable", "other"]).optional(),
 });
 
 /** Edit a filament or packaging/other stock item (Dec 28). Logged; Change history can restore it. */
