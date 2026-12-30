@@ -688,8 +688,8 @@ function partsInOrder(job: Job): { lineId: number; grams: number }[] | null {
     }
     return out;
   }
-  // A second colour added by hand: the first filament prints first.
-  return job.filaments.map((f) => ({ lineId: f.line.id, grams: plannedGrams(job, f.line.id) }));
+  // A second filament added by hand has no known print order: each uses up the same %.
+  return null;
 }
 
 export function jobForFinish(job: Job): JobForFinish {
