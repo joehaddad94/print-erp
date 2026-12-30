@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableName, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, getTableName, gte, inArray, isNull, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
@@ -104,12 +104,16 @@ const RESTORABLE: Record<string, { table?: PgTable; fields: string[]; undelete?:
     fields: ["paid_on", "amount", "rate_to_usd", "reference", "collected_by", "notes"],
     undelete: true,
   },
+  // Dec 30: deleted filament, packaging and other stock come back from here.
+  stock_items: { table: stockItems, fields: [], undelete: true },
   settings: {
     fields: ["electricity_kwh_price", "usd_lbp_rate", "failure_allowance_pct", "failure_actual_after_prints"],
   },
 };
 
-export function canRestore(r: { tableName: string; field: string; action: string }): boolean {
+export function canRestore(r: { tableName: string; field: string; action: string; reason?: string | null }): boolean {
+  // A product's stock comes back with its product, not on its own.
+  if (r.tableName === "stock_items" && r.reason === "Deleted with its product") return false;
   // A deleted print comes back with its lines and stock movements (restoreDeletedJob).
   if (r.tableName === "print_jobs" && r.action === "delete") return true;
   const rule = RESTORABLE[r.tableName];
@@ -267,6 +271,15 @@ export async function restoreChange(db: Db, logId: number, userId: number): Prom
 
     if (log.action === "delete") {
       if (!row.deletedAt) return { ok: false, error: "That entry isn't deleted any more." };
+      if (log.tableName === "stock_items") {
+        if (row.productId != null) return { ok: false, error: "Restore its product instead." };
+        const [twin] = await tx
+          .select({ id: stockItems.id })
+          .from(stockItems)
+          .where(and(isNull(stockItems.deletedAt), sql`lower(${stockItems.name}) = lower(${row.name as string})`))
+          .limit(1);
+        if (twin) return { ok: false, error: `“${row.name}” is in stock again under the same name. Rename one first.` };
+      }
       await tx
         .update(table)
         .set({ deletedAt: null, updatedAt: new Date() } as never)

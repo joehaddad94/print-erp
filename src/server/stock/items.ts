@@ -1,10 +1,10 @@
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@/db/schema";
-import { expenses, products, stockItems } from "@/db/schema";
-import { updateLogged, type Tx } from "@/server/edits/engine";
+import { expenses, printJobFilaments, printJobs, products, stockItems } from "@/db/schema";
+import { softDeleteLogged, updateLogged, type Tx } from "@/server/edits/engine";
 import { colourItem } from "./colours";
-import { recordMovement } from "./ledger";
+import { onHand, recordMovement } from "./ledger";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -158,5 +158,46 @@ export async function updateStockItem(db: Db, id: number, i: StockItemEdit, user
       { userId },
     );
     return { name };
+  });
+}
+
+/**
+ * What stops a filament, packaging, part or other item from being deleted (Joe, Dec 30): stock
+ * left (count it to 0 first, so nothing is hidden), a live product using it as its box, or a print
+ * still running on it. Products and printed parts are deleted with their product.
+ */
+export async function stockItemDeleteCheck(db: Db | Tx, id: number) {
+  const [item] = await db.select().from(stockItems).where(eq(stockItems.id, id));
+  if (!item || item.deletedAt) return { item: null, blockers: ["That stock item no longer exists."] };
+  const blockers: string[] = [];
+  if (item.productId != null) blockers.push("It belongs to a product. Delete the product instead.");
+  const left = await onHand(db, id);
+  if (Math.abs(left) > 1e-9)
+    blockers.push(
+      `${Number(left.toFixed(1)).toLocaleString("en-US")} ${item.unit === "grams" ? "g" : "pcs"} still in stock. Adjust it to 0 first.`,
+    );
+  const boxes = await db
+    .select({ name: products.name })
+    .from(products)
+    .where(and(eq(products.packagingItemId, id), isNull(products.deletedAt)));
+  if (boxes.length) blockers.push(`It's the packaging for ${boxes.map((b) => b.name).join(", ")}.`);
+  const [running] = await db
+    .select({ id: printJobs.id })
+    .from(printJobFilaments)
+    .innerJoin(printJobs, eq(printJobs.id, printJobFilaments.printJobId))
+    .where(and(eq(printJobFilaments.filamentId, id), isNull(printJobs.finishedAt), isNull(printJobs.deletedAt)))
+    .limit(1);
+  if (running) blockers.push("A print running now uses it. Finish the print first.");
+  return { item, blockers };
+}
+
+/** Delete a stock item (owner): soft and logged; Change history can restore it. */
+export async function deleteStockItem(db: Db, id: number, userId: number) {
+  return db.transaction(async (tx) => {
+    await tx.select({ id: stockItems.id }).from(stockItems).where(eq(stockItems.id, id)).for("update");
+    const { item, blockers } = await stockItemDeleteCheck(tx, id);
+    if (!item || blockers.length) throw new StockItemError(blockers.join(" "));
+    await softDeleteLogged(tx, stockItems, id, { userId });
+    return { name: item.name };
   });
 }
