@@ -9,6 +9,7 @@ import { f, failure, formValues, validate, type FormState } from "@/server/form"
 import { importProblems, importSchema } from "@/server/recipes/schema";
 import { ImportError } from "@/server/recipes/service";
 import { ProductKindError } from "@/server/products/service";
+import { parsePrintedOn } from "@/lib/printing/printed-on";
 import {
   deleteJob,
   editFinishedJob,
@@ -62,6 +63,15 @@ const startFields = z.object({
       message: `Plates must be a whole number from 1 to ${MAX_COPIES + 1}`,
     }),
   againOf: f.optionalId(),
+  // "Printed on" (Joe, Dec 30): Lebanon time from a datetime-local field; empty = now.
+  printedOn: z
+    .preprocess((v) => (typeof v === "string" && v.trim() ? v : undefined), z.string().optional())
+    .transform((v, ctx) => {
+      if (v == null) return null;
+      const at = parsePrintedOn(v);
+      if (!at) ctx.addIssue({ code: "custom", message: "Enter the date and time it printed" });
+      return at;
+    }),
 });
 
 /** One filament picked, or a filament list; the first part's filament stands for the job. */
@@ -110,6 +120,8 @@ export async function startPrintAction(_prev: FormState, fd: FormData): Promise<
       await startJob(db(), { ...v.data, kinds, colour, userId: user.id });
     }
   } catch (e) {
+    if (e instanceof PrintError && e.field)
+      return { fieldErrors: { [e.field]: e.message }, values, version: Date.now() };
     const state = failure(
       values,
       e instanceof PrintError || e instanceof ImportError || e instanceof ProductKindError

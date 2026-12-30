@@ -204,3 +204,13 @@ export async function deliverOrder(page: Page) {
   await confirmAction(page, "Deliver", "Deliver");
   await expect(page.getByText(/^Delivered .*Stock and packaging were taken out\.$/)).toBeVisible();
 }
+
+/** Stock (Dec 30): the In stock number of a product or part row, desktop table cell or phone trailing figure. */
+export function stockCount(page: Page, name: string) {
+  return page
+    .locator(":is(tr, li):visible")
+    .filter({ hasText: name })
+    .first()
+    .locator("td:nth-child(2), span.font-semibold.tabular-nums")
+    .first();
+}

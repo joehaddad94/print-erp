@@ -27,6 +27,10 @@ export type AdjustInput = {
   mode: "weigh" | "count" | "delta";
   scaleG?: number | null;
   emptySpoolG?: number | null;
+  /** How many open spools are on the scale together; each one's empty weight comes off (D23). */
+  spools?: number | null;
+  /** Price paid (USD per gram or per piece) for stock added to an item that has no cost yet. */
+  unitCostUsd?: number | null;
   count?: number | null;
   delta?: number | null;
   reason: (typeof ADJUST_REASONS)[number];
@@ -51,7 +55,9 @@ export async function adjustStock(db: Db, i: AdjustInput, userId?: number, now =
       if (item.type !== "filament") throw new AdjustError("Weighing is for filament. Use New count.");
       if (i.scaleG == null || i.emptySpoolG == null)
         throw new AdjustError("Enter the scale reading and the empty spool.");
-      measured = Math.max(0, i.scaleG - i.emptySpoolG);
+      const spools = i.spools ?? 1;
+      if (!Number.isInteger(spools) || spools < 1) throw new AdjustError("Spools weighed is a whole number.");
+      measured = Math.max(0, i.scaleG - spools * i.emptySpoolG);
     } else if (i.mode === "count") {
       if (i.count == null || i.count < 0) throw new AdjustError("Enter what you have now.");
       measured = i.count;
@@ -62,6 +68,11 @@ export async function adjustStock(db: Db, i: AdjustInput, userId?: number, now =
     if (item.unit === "pieces" && !Number.isInteger(measured)) throw new AdjustError("Pieces are whole numbers.");
     const difference = measured - expected;
     if (Math.abs(difference) < 1e-9) throw new AdjustError("That is what the app already has. Nothing to change.");
+    // Stock added to an item that never had a cost would make prints and sales using it free.
+    const average = await currentAverage(tx, item.id);
+    const addCost = difference > 0 && average == null ? (i.unitCostUsd ?? null) : null;
+    if (difference > 0 && average == null && addCost == null)
+      throw new AdjustError(`${item.name} has no price yet. Enter the price paid, so what uses it has a cost.`);
     const reason = i.note ? `${i.reason} · ${i.note}` : i.reason;
     const [adj] = await tx
       .insert(adjustments)
@@ -70,7 +81,7 @@ export async function adjustStock(db: Db, i: AdjustInput, userId?: number, now =
         stockItemId: item.id,
         expected,
         measured,
-        spoolsWeighed: i.mode === "weigh" ? 1 : null,
+        spoolsWeighed: i.mode === "weigh" ? (i.spools ?? 1) : null,
         difference,
         reason,
       })
@@ -81,6 +92,7 @@ export async function adjustStock(db: Db, i: AdjustInput, userId?: number, now =
       reason: i.mode === "weigh" ? "weigh_in" : "count",
       movedAt: now,
       adjustmentId: adj!.id,
+      unitCostUsd: addCost,
     });
     if (i.mode === "weigh" && item.emptySpoolWeightG !== i.emptySpoolG)
       await tx.update(stockItems).set({ emptySpoolWeightG: i.emptySpoolG }).where(eq(stockItems.id, item.id));

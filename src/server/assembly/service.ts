@@ -14,7 +14,7 @@ import {
 } from "@/db/schema";
 import { softDeleteLogged, type Tx } from "@/server/edits/engine";
 import { allocate } from "@/server/orders/allocate";
-import { currentAverage, recordMovement } from "@/server/stock/ledger";
+import { currentAverage, onHandAndAverage, recordMovement } from "@/server/stock/ledger";
 import { cleanColour, colourBuckets, colourItem, productTotals, sameColour } from "@/server/stock/colours";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -257,23 +257,25 @@ export async function stockList(db: Db) {
       left -= take;
     }
   }
-  return Promise.all(
-    rows.map(async (r) => {
-      const a = avail.find((x) => x.stockItemId === r.id);
-      const avg = await currentAverage(db, r.id);
-      const qty = a?.onHand ?? 0;
-      const own = r.productId != null && r.color == null ? 0 : (a?.reserved ?? 0);
-      const reserved = own + (anyHeld.get(r.id) ?? 0);
-      return {
-        ...r,
-        onHand: qty,
-        reserved,
-        available: qty - reserved,
-        avgCostUsd: avg,
-        valueUsd: avg == null ? null : avg * Math.max(0, qty),
-      };
-    }),
+  const averages = await onHandAndAverage(
+    db,
+    rows.map((r) => r.id),
   );
+  return rows.map((r) => {
+    const a = avail.find((x) => x.stockItemId === r.id);
+    const avg = averages.get(r.id)?.avg ?? null;
+    const qty = a?.onHand ?? 0;
+    const own = r.productId != null && r.color == null ? 0 : (a?.reserved ?? 0);
+    const reserved = own + (anyHeld.get(r.id) ?? 0);
+    return {
+      ...r,
+      onHand: qty,
+      reserved,
+      available: qty - reserved,
+      avgCostUsd: avg,
+      valueUsd: avg == null ? null : avg * Math.max(0, qty),
+    };
+  });
 }
 
 export const HISTORY_TABLES: Record<string, string> = {

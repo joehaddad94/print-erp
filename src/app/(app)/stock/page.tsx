@@ -2,6 +2,7 @@ import { Pills } from "@/components/money/pills";
 import { Icon } from "@/components/shell/icons";
 import { Badge, Callout, DataTable, EmptyState, PageHeader, Panel, buttonClass, type Column } from "@/components/ui";
 import { Link } from "@/components/ui/link";
+import { cn } from "@/lib/cn";
 import { db } from "@/db";
 import { isLow, swatch } from "@/lib/filament";
 import { formatMoney } from "@/lib/money";
@@ -22,6 +23,9 @@ const GROUPS = [
 const usd = (n: number) => formatMoney(n, "USD");
 const fmt = (n: number, unit: string) =>
   `${Number(n.toFixed(unit === "grams" ? 1 : 0)).toLocaleString("en-US")} ${unit === "grams" ? "g" : "pcs"}`;
+/** Products and parts are always pieces: bare numbers, like the prototype. */
+const pcs = (n: number) => (n < 0 ? `−${(-n).toLocaleString("en-US")}` : n.toLocaleString("en-US"));
+const red = (n: number) => (n < 0 ? "font-semibold text-danger" : "");
 const avg = (s: Row) =>
   s.avgCostUsd == null ? "—" : s.unit === "grams" ? `${usd(s.avgCostUsd * 1000)}/kg` : `${usd(s.avgCostUsd)} each`;
 const value = (s: Row) => (s.valueUsd == null ? "—" : usd(s.valueUsd));
@@ -49,23 +53,49 @@ export default async function StockPage({ searchParams }: PageProps<"/stock">) {
   // Dec 28: a product in several colours has a row per colour; its stock from before colours says so.
   const coloured = new Set(rows.filter((r) => r.productId != null && r.color != null).map((r) => r.productId));
   const noColour = (s: Row) => s.productId != null && s.color == null && coloured.has(s.productId);
+  // Pieces tables with any coloured row keep a swatch slot on every row, so names line up.
+  const slotted = new Set(rows.filter((r) => r.productId != null && r.color != null).map((r) => r.type));
+  const lead = (s: Row) =>
+    s.type === "filament" || s.color ? (
+      <Swatch color={s.color} />
+    ) : slotted.has(s.type) ? (
+      <span aria-hidden="true" className="inline-block size-3 shrink-0" />
+    ) : null;
   const name = (s: Row) => (
     <span className="flex items-center gap-2">
-      {s.type === "filament" || s.color ? <Swatch color={s.color} /> : null}
-      <span className="font-medium">{s.name}</span>
-      {noColour(s) ? <span className="text-ink-muted">· No colour</span> : null}
+      {lead(s)}
+      <span className="font-medium">
+        {s.name}
+        {noColour(s) ? <span className="font-normal text-ink-muted"> · No colour</span> : null}
+      </span>
     </span>
   );
+  /** Phone title: the product alone; its colour moves to the subtitle so it is never cut off. */
+  const base = (s: Row) =>
+    s.color && s.name.endsWith(` · ${s.color}`) ? s.name.slice(0, -` · ${s.color}`.length) : s.name;
+  const pieceNote = (s: Row) =>
+    s.available < 0 ? (
+      <span className="text-xs font-medium text-danger">{pcs(-s.available)} short</span>
+    ) : s.reserved > 0 ? (
+      <span className="text-xs text-ink-muted">{pcs(s.reserved)} reserved</span>
+    ) : s.onHand > 0 ? (
+      <span className="text-xs text-ink-muted">free</span>
+    ) : null;
   const pieceColumns = (item: string): Column<Row>[] => [
     { key: "name", header: item, cell: name },
     {
       key: "onHand",
       header: "In stock",
       numeric: true,
-      cell: (s) => <span className={s.onHand < 0 ? "font-semibold text-danger" : ""}>{fmt(s.onHand, s.unit)}</span>,
+      cell: (s) => <span className={red(s.onHand)}>{pcs(s.onHand)}</span>,
     },
-    { key: "reserved", header: "Reserved", numeric: true, lo: true, cell: (s) => fmt(s.reserved, s.unit) },
-    { key: "free", header: "Free", numeric: true, cell: (s) => fmt(s.available, s.unit) },
+    { key: "reserved", header: "Reserved", numeric: true, lo: true, cell: (s) => pcs(s.reserved) },
+    {
+      key: "free",
+      header: "Free",
+      numeric: true,
+      cell: (s) => <span className={red(s.available)}>{pcs(s.available)}</span>,
+    },
     { key: "cost", header: "Cost each", numeric: true, cell: (s) => (s.avgCostUsd == null ? "—" : usd(s.avgCostUsd)) },
     { key: "value", header: "Value", numeric: true, lo: true, cell: value },
   ];
@@ -88,18 +118,18 @@ export default async function StockPage({ searchParams }: PageProps<"/stock">) {
         title="Stock"
         description="Purchases and finished prints add stock. Sales take it out."
         action={
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             {isOwner(me) ? (
               <Link href="/stock/adjust" className={buttonClass("secondary")}>
                 <Icon name="edit" size={15} />
                 Adjust stock
               </Link>
             ) : null}
-            <Link href="/stock/new" className={buttonClass("secondary")}>
+            <Link href="/stock/new" className={cn(buttonClass("secondary"), !isOwner(me) && "col-span-2")}>
               <Icon name="plus" size={15} />
               New stock item
             </Link>
-            <Link href="/purchases/new" className={buttonClass("primary")}>
+            <Link href="/purchases/new" className={cn(buttonClass("primary"), "col-span-2")}>
               <Icon name="plus" size={15} />
               Buy
             </Link>
@@ -131,32 +161,27 @@ export default async function StockPage({ searchParams }: PageProps<"/stock">) {
               rows={items}
               rowKey={(s) => s.id}
               rowHref={(s) => (pieces ? `/products/${s.productId}` : `/stock/${s.id}`)}
-              phoneRow={(s) => ({
-                title: (
-                  <span className="flex items-center gap-2">
-                    {s.type === "filament" || s.color ? <Swatch color={s.color} /> : null}
-                    {s.name}
-                    {noColour(s) ? <span className="font-normal text-ink-muted">· No colour</span> : null}
-                  </span>
-                ),
-                subtitle: pieces ? (s.avgCostUsd == null ? undefined : `${usd(s.avgCostUsd)} each`) : avg(s),
-                trailing: (
-                  <span className="flex flex-col items-end">
-                    <span
-                      className={s.onHand < 0 ? "font-semibold text-danger tabular-nums" : "font-semibold tabular-nums"}
-                    >
-                      {fmt(s.onHand, s.unit)}
+              phoneRow={(s) => {
+                const each = s.avgCostUsd == null ? null : `${usd(s.avgCostUsd)} each`;
+                const colour = s.color ?? (noColour(s) ? "No colour" : null);
+                return {
+                  title: (
+                    <span className="flex items-center gap-2">
+                      {lead(s)}
+                      {pieces ? base(s) : s.name}
                     </span>
-                    {pieces ? (
-                      <span className="text-xs text-ink-muted">
-                        {s.reserved > 0 ? `${fmt(s.reserved, s.unit)} reserved` : "free"}
+                  ),
+                  subtitle: pieces ? [colour, each].filter(Boolean).join(" · ") || undefined : avg(s),
+                  trailing: (
+                    <span className="flex flex-col items-end">
+                      <span className={cn("font-semibold tabular-nums", s.onHand < 0 && "text-danger")}>
+                        {pieces ? pcs(s.onHand) : fmt(s.onHand, s.unit)}
                       </span>
-                    ) : low(s) ? (
-                      <Badge tone="warning">Low</Badge>
-                    ) : null}
-                  </span>
-                ),
-              })}
+                      {pieces ? pieceNote(s) : low(s) ? <Badge tone="warning">Low</Badge> : null}
+                    </span>
+                  ),
+                };
+              }}
             />
           </Panel>
         );

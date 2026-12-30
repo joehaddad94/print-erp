@@ -178,3 +178,20 @@ describe("Machine parts (Dec 30)", () => {
     expect(await onHand(db, id)).toBe(2);
   });
 });
+
+describe("Machine parts on Today (Dec 30)", () => {
+  it("a part below its warning level shows Low on Today", async () => {
+    const { needsYou } = await import("@/server/today/service");
+    await createStockItem(db, {
+      type: "machine_part",
+      material: null,
+      color: null,
+      name: "Belt GT2",
+      reorderLevel: 2,
+      quantity: 1,
+      price: 6,
+    });
+    const items = await needsYou(db);
+    expect(items.some((i) => i.title === "Belt GT2 is low")).toBe(true);
+  });
+});
