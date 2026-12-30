@@ -12,7 +12,7 @@ import { adjustStockAction } from "@/server/stock/actions";
 export type AdjustItem = {
   id: number;
   name: string;
-  type: "filament" | "consumable" | "printed_part" | "finished_product" | "machine_part";
+  type: "filament" | "consumable" | "printed_part" | "finished_product" | "machine_part" | "other";
   unit: "grams" | "pieces";
   onHand: number;
   avgCostUsd: number | null;
@@ -25,6 +25,7 @@ const TYPE = {
   printed_part: "Part",
   finished_product: "Product",
   machine_part: "Machine part",
+  other: "Other stock",
 };
 const qty = (n: number, unit: AdjustItem["unit"]) =>
   `${Number(n.toFixed(1)).toLocaleString("en-US")} ${unit === "grams" ? "g" : "pcs"}`;

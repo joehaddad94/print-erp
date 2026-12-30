@@ -5,6 +5,7 @@ export const EXPENSE_CATEGORIES = [
   "filament",
   "packaging",
   "machine_part",
+  "other_stock",
   "machine",
   "electricity",
   "internet",
@@ -20,6 +21,7 @@ export const PURCHASE_CATEGORIES = [
   "filament",
   "packaging",
   "machine_part",
+  "other_stock",
   "machine",
 ] as const satisfies readonly ExpenseCategory[];
 export const RUNNING_CATEGORIES = [
@@ -36,6 +38,7 @@ export const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
   filament: "Filament",
   packaging: "Packaging",
   machine_part: "Machine part",
+  other_stock: "Other stock",
   machine: "Machine or equipment",
   electricity: "Generator or electricity",
   internet: "Internet",
@@ -121,14 +124,16 @@ export const expenseSchema = z
         if (v.filamentId == null && (!v.newMaterial || !v.newColor))
           need("filamentId", "Choose a filament or enter a new material and colour");
       }
-      if (v.category === "packaging" || v.category === "machine_part") {
+      if (v.category === "packaging" || v.category === "machine_part" || v.category === "other_stock") {
         if (v.pieces == null) need("pieces", "Enter how many pieces");
         if (v.packagingId == null && !v.newPackagingName)
           need(
             "packagingId",
             v.category === "packaging"
               ? "Choose a packaging item or name a new one"
-              : "Choose a machine part or name a new one",
+              : v.category === "other_stock"
+                ? "Choose a stock item or name a new one"
+                : "Choose a machine part or name a new one",
           );
       }
       if (v.category === "machine" && !v.machineName) need("machineName", "Name the machine");

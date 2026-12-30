@@ -120,6 +120,13 @@
       "when": 1798648897786,
       "tag": "0016_machine_parts_contract",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798654748689,
+      "tag": "0017_other_stock_contract",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { notFound, redirect } from "next/navigation";
 import { ActionForm } from "@/components/form/action-form";
-import { NumberField, TextField } from "@/components/form/fields";
+import { NumberField, SegmentedField, TextField } from "@/components/form/fields";
 import { Icon } from "@/components/shell/icons";
 import { FitPartForm, FittedPanel, FittedTable } from "@/components/machines/parts-fitted";
 import { Callout, Card, HistoryList, PageHeader, Panel, buttonClass } from "@/components/ui";
@@ -70,6 +70,7 @@ export default async function StockItemPage({ params, searchParams }: PageProps<
           name: item.name,
           reorderLevel: s(item.reorderLevel),
           emptySpoolWeightG: s(item.emptySpoolWeightG),
+          kind: item.type,
         }}
       >
         <Card className="flex flex-col gap-4">
@@ -87,6 +88,17 @@ export default async function StockItemPage({ params, searchParams }: PageProps<
           ) : (
             <TextField name="name" label="Name" />
           )}
+          {item.type === "consumable" || item.type === "other" ? (
+            <SegmentedField
+              name="kind"
+              label="Kind"
+              options={[
+                { value: "consumable", label: "Packaging" },
+                { value: "other", label: "Other stock" },
+              ]}
+              hint="Packaging can be a product's box. Other stock (magnets, screws) can't."
+            />
+          ) : null}
           <div className="grid grid-cols-2 gap-3">
             <NumberField
               name="reorderLevel"

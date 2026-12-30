@@ -18,6 +18,8 @@ export const expenseCategoryEnum = pgEnum("expense_category", [
   "tools",
   // Dec 30: a spare for a machine, bought into stock.
   "machine_part",
+  // Dec 30 (Joe): other stock (magnets, screws) bought into stock. "other" is a running cost.
+  "other_stock",
 ]);
 
 export const paymentMethodEnum = pgEnum("payment_method", [
