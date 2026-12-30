@@ -132,6 +132,13 @@ const finishSchema = z.object({
   failureReason: f.optionalText(500),
 });
 
+/** A refused Finish or Edit: the message on its field when it names one, else on the form. */
+function printFailure(values: Record<string, string>, e: unknown, fallback: string): FormState {
+  if (!(e instanceof PrintError)) return failure(values, fallback);
+  if (e.field) return { fieldErrors: { [e.field]: e.message }, values, version: Date.now() };
+  return failure(values, e.message);
+}
+
 /** Good pieces (good-<itemId>) and weighed grams (weighed-<lineId>) are dynamic per plate. */
 function parseFinish(
   values: Record<string, string>,
@@ -177,7 +184,7 @@ export async function finishPrintAction(id: number, _prev: FormState, fd: FormDa
     if (values.allPlates === "on") await finishAll(db(), id, p.data);
     else await finishJob(db(), id, p.data);
   } catch (e) {
-    return failure(values, e instanceof PrintError ? e.message : "Couldn't save. Nothing was recorded. Try again.");
+    return printFailure(values, e, "Couldn't save. Nothing was recorded. Try again.");
   }
   refresh();
   redirect(`/print/${id}`);
@@ -191,7 +198,7 @@ export async function editPrintAction(id: number, _prev: FormState, fd: FormData
   try {
     await editFinishedJob(db(), id, p.data, user.id);
   } catch (e) {
-    return failure(values, e instanceof PrintError ? e.message : "Couldn't save. Nothing was changed. Try again.");
+    return printFailure(values, e, "Couldn't save. Nothing was changed. Try again.");
   }
   refresh();
   redirect(`/print/${id}`);
@@ -223,7 +230,14 @@ export async function logAgainAction(id: number, _prev: FormState, fd: FormData)
  */
 export async function deletePrintAction(id: number) {
   const user = await requireOwner();
-  await deleteJob(db(), id, user.id);
+  try {
+    await deleteJob(db(), id, user.id);
+  } catch (e) {
+    // Already deleted, e.g. from another tab (audit Dec 30): say so instead of an error page.
+    if (!(e instanceof PrintError)) throw e;
+    refresh();
+    redirect("/prints?deleted=gone");
+  }
   refresh();
   redirect("/prints?deleted=1");
 }

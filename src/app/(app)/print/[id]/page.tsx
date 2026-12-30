@@ -7,10 +7,17 @@ import { computeFinish } from "@/server/printing/compute";
 import { db } from "@/db";
 import { formatMoney } from "@/lib/money";
 import { isOwner, requireUser } from "@/server/auth/session";
-import { historyFor } from "@/server/edits/engine";
+import { printHistory } from "@/server/printing/history";
 import { deletePrintAction, editPrintAction, finishPrintAction, logAgainAction } from "@/server/printing/actions";
 import { LogAgainButton } from "@/components/printing/log-again";
-import { getJob, jobColourChoices, jobForFinish, platesLeft, printStockImpact } from "@/server/printing/service";
+import {
+  getJob,
+  jobColourChoices,
+  jobForFinish,
+  jobStatus,
+  platesLeft,
+  printStockImpact,
+} from "@/server/printing/service";
 import { listProducts, productLabel } from "@/server/products/service";
 
 const s = (v: number | null | undefined) => (v == null ? "" : String(Number(v.toFixed(3))));
@@ -69,7 +76,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
         failureReason: "",
       };
   const [history, impact, productList, colourChoices] = await Promise.all([
-    finished ? historyFor(db(), "print_jobs", id) : [],
+    finished ? printHistory(db(), job) : [],
     finished ? printStockImpact(db(), id) : [],
     finished && editing ? listProducts(db()) : null,
     jobColourChoices(db(), job),
@@ -192,16 +199,18 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
   const allowance = cost.complete && charged != null ? Math.max(0, charged - cost.total + cost.wasteTotal) : null;
   const perPiece = cost.complete && good > 0 ? charged! / good : null;
   const title = job.items.length === 1 ? `${pieceName(job.items[0]!)} ×${good}` : `${job.recipe.name} ×${good}`;
+  // Same status as the Prints list (audit Dec 30: a failed print only said "×0" here).
+  const status = jobStatus({ finishedAt: job.finishedAt, planned, good, stoppedAtPct: pct });
   const timeline = [
     { id: "finished", at: job.finishedAt!, text: "Finished" },
     ...history.map((e) => ({
       id: `e-${e.id}`,
-      at: e.editedAt,
+      at: e.at,
       text: (
         <>
-          Edited: {e.field.replace(/_/g, " ")}{" "}
-          <span className="text-ink-muted line-through">{e.oldValue == null ? "—" : String(e.oldValue)}</span> →{" "}
-          <span className="text-action">{e.newValue == null ? "—" : String(e.newValue)}</span>
+          Edited: {e.label} <span className="text-ink-muted line-through">{e.from}</span> →{" "}
+          <span className="text-action">{e.to}</span>
+          {e.by ? <span className="text-ink-muted"> · by {e.by}</span> : null}
         </>
       ),
     })),
@@ -213,11 +222,18 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
         title={title}
         badges={
           <>
-            {pct < 100 ? <Badge tone="warning">Stopped at {pct}%</Badge> : <Badge tone="success">Finished</Badge>}
+            {status === "failed" ? (
+              <Badge tone="danger">Failed</Badge>
+            ) : status === "partial" ? (
+              <Badge tone="warning">Partial</Badge>
+            ) : (
+              <Badge tone="success">Finished</Badge>
+            )}
+            {pct < 100 ? <Badge tone="warning">Stopped at {pct}%</Badge> : null}
             {estimated ? <Badge tone="estimated">Estimated grams</Badge> : <Badge tone="success">Weighed</Badge>}
           </>
         }
-        description={`${recipe} · ${job.machine.name} · ${when(job.startedAt)} → ${time(job.finishedAt!)}`}
+        description={`${recipe} · ${job.machine.name} · ${when(job.startedAt)} → ${day(job.finishedAt!) === day(job.startedAt) ? time(job.finishedAt!) : when(job.finishedAt!)}`}
         action={
           editing ? undefined : (
             <div className="flex flex-wrap gap-2">
@@ -293,10 +309,15 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
                 <Fact label={`Filament · ${Number(usedGrams.toFixed(1))} g`} value={usd(cost.filament)} />
                 <Fact label="Electricity" value={usd(cost.electricity)} />
                 <Fact label="Machine wear" value={usd(cost.wear)} />
-                {allowance ? <Fact label="Failure allowance" value={usd(allowance)} /> : null}
-                {cost.wasteTotal > 0 ? <Fact label="Waste" value={usd(cost.wasteTotal)} /> : null}
                 <Fact label="Job cost" value={usd(job.jobCostUsd ?? cost.total)} strong />
                 <Fact label="Per piece" value={perPiece != null ? usd(perPiece) : "—"} />
+                {/* Not part of the job cost (audit Dec 30: listed above the total, they looked added in). */}
+                {allowance ? (
+                  <Fact label="Failure allowance, added to the cost per piece" value={usd(allowance)} muted />
+                ) : null}
+                {cost.wasteTotal > 0 ? (
+                  <Fact label="Waste, already in the job cost" value={usd(cost.wasteTotal)} muted />
+                ) : null}
               </dl>
             ) : (
               <p className="text-sm text-ink-muted">Cost incomplete: a price was missing when it finished.</p>
@@ -308,9 +329,17 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
   );
 }
 
-function Fact({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Fact({ label, value, strong, muted }: { label: string; value: string; strong?: boolean; muted?: boolean }) {
   return (
-    <div className={strong ? "flex justify-between gap-3 py-2 font-bold" : "flex justify-between gap-3 py-2"}>
+    <div
+      className={
+        strong
+          ? "flex justify-between gap-3 py-2 font-bold"
+          : muted
+            ? "flex justify-between gap-3 py-2 text-sm text-ink-muted"
+            : "flex justify-between gap-3 py-2"
+      }
+    >
       <dt>{label}</dt>
       <dd className="text-right tabular-nums">{value}</dd>
     </div>
