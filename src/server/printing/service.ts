@@ -343,8 +343,16 @@ export type StartInput = {
    * the filaments' colours ("Black + Red"); "" = no colour.
    */
   colour?: string | null;
+  /**
+   * When the print really started (Joe, Dec 30), for prints logged after the fact. Empty = now.
+   * Finish then dates the print to this start + its print time, not to the moment it is logged.
+   */
+  printedOn?: Date | null;
   userId?: number;
 };
+
+/** A "Printed on" this far ahead of now is refused (clocks a few minutes apart are fine). */
+const PRINTED_ON_SLACK_MS = 5 * 60_000;
 
 /** D33/D34: Start inserts the job with no finished_at and snapshots today's inputs (rule 4). */
 export async function startJob(db: Db, input: StartInput, now = new Date()): Promise<number> {
@@ -354,6 +362,9 @@ export async function startJob(db: Db, input: StartInput, now = new Date()): Pro
 /** Start inside the caller's transaction (Start-from-file saves the recipe in the same one). */
 export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): Promise<number> {
   {
+    if (input.printedOn && input.printedOn.getTime() > now.getTime() + PRINTED_ON_SLACK_MS)
+      throw new PrintError("Printed on can't be in the future.", undefined, "printedOn");
+    const startedAt = input.printedOn ?? now;
     const [r] = await tx
       .select()
       .from(recipes)
@@ -444,7 +455,7 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
       .values({
         recipeId: r.id,
         machineId: m.id,
-        startedAt: now,
+        startedAt,
         estimatedSeconds: r.estimatedSeconds,
         electricityKwhPriceUsd: live.kwhPriceUsd,
         printerPowerKw: m.avgPowerKw,
@@ -458,6 +469,7 @@ export async function startJobIn(tx: Tx, input: StartInput, now = new Date()): P
           // Filament per part as started, so "Print again" can fill it in (Dec 15).
           parts: input.parts?.length ? input.parts.map((p) => ({ filamentId: p.filamentId, grams: p.grams })) : null,
           ...(input.plates && input.plates > 1 ? { platesLeft: input.plates - 1 } : {}),
+          ...(input.printedOn ? { printedOn: true } : {}),
         },
       })
       .returning({ id: printJobs.id })
@@ -758,11 +770,16 @@ async function finishJobIn(tx: Tx, jobId: number, input: FinishFormInput, now: D
     const result = computeFinish(planned, input);
     if (!result.complete)
       throw new PrintError(`Cost can't be worked out yet. Add ${missingText(result.missing)}.`, result.missing);
+    // A print logged after the fact ("Printed on" at Start) ends at its start + print time, not now.
+    const backdated = job.recipeOverrides?.printedOn === true;
+    const finishedAt = backdated
+      ? new Date(Math.min(now.getTime(), job.startedAt.getTime() + input.hours * 3_600_000))
+      : now;
 
     await tx
       .update(printJobs)
       .set({
-        finishedAt: now,
+        finishedAt,
         hours: input.hours,
         hoursSource: input.hoursSource,
         stoppedAtPct: input.stoppedAtPct,
@@ -777,7 +794,18 @@ async function finishJobIn(tx: Tx, jobId: number, input: FinishFormInput, now: D
         },
       })
       .where(eq(printJobs.id, jobId));
-    await writeLines(tx, job, result, now);
+    await writeLines(tx, job, result, finishedAt);
+    // Movements dated in the past: put every average back in time order (like Log again).
+    if (backdated)
+      for (const id of new Set(
+        (
+          await tx
+            .select({ id: stockMovements.stockItemId })
+            .from(stockMovements)
+            .where(and(eq(stockMovements.printJobId, jobId), isNull(stockMovements.deletedAt)))
+        ).map((r) => r.id),
+      ))
+        await replayAverages(tx, id);
     return result;
   }
 }

@@ -88,6 +88,25 @@ export function DateField({ name, label, hint, optional }: Base) {
   );
 }
 
+/** Date and time on one control (datetime-local); `max` keeps the picker from offering the future. */
+export function DateTimeField({ name, label, hint, optional, max }: Base & { max?: string }) {
+  const { defaultValue, error, version } = useFieldState(name);
+  const id = useFieldId(name);
+  return (
+    <Field id={id} label={label} hint={hint} error={error} optional={optional}>
+      <Input
+        key={version}
+        id={id}
+        name={name}
+        type="datetime-local"
+        defaultValue={defaultValue}
+        max={max}
+        invalid={!!error}
+      />
+    </Field>
+  );
+}
+
 export function SelectField({
   name,
   label,

@@ -3,7 +3,7 @@
 import { Link } from "@/components/ui/link";
 import { useId, useState, type ReactNode } from "react";
 import { ActionForm, useFieldState } from "@/components/form/action-form";
-import { NumberField } from "@/components/form/fields";
+import { DateTimeField, NumberField } from "@/components/form/fields";
 import { ColourField } from "@/components/form/colour-field";
 import { filamentColourName } from "@/lib/colour";
 import { uploadGcode } from "@/components/recipes/gcode-client";
@@ -460,6 +460,14 @@ export function StartForm({
               How many times to print this plate. A printer runs one at a time: Finish starts the next one, or logs them
               all at once if they&rsquo;re already printed.
             </p>
+            <div className="mt-3 max-w-72">
+              <DateTimeField
+                name="printedOn"
+                label="Printed on"
+                optional
+                hint="Leave empty if it starts now. Logging a print that already ran? Enter when it started."
+              />
+            </div>
           </Card>
 
           <Card className="flex flex-col gap-4">
