@@ -59,3 +59,28 @@ describe("R1 owner-only guards", () => {
     expect(owner).toEqual(["/costs", "/history"]);
   });
 });
+
+/** Joe, Dec 30: staff can finish and edit prints; only the owner deletes a print or logs it again. */
+describe("print delete and Log again are owner only", () => {
+  const s = readFileSync("src/server/printing/actions.ts", "utf8");
+  const head = (name: string) =>
+    s
+      .slice(s.indexOf(`function ${name}`))
+      .split("\n")
+      .slice(0, 4)
+      .join("\n");
+  it("delete and Log again require an owner", () => {
+    expect(head("deletePrintAction")).toMatch(/await requireOwner\(\)/);
+    expect(head("logAgainAction")).toMatch(/await requireOwner\(\)/);
+  });
+  it("Start, Finish and Edit stay open to staff", () => {
+    for (const name of ["startPrintAction", "finishPrintAction", "editPrintAction"])
+      expect(head(name)).toMatch(/await requireUser\(\)/);
+  });
+  it("the print page hides Delete and Log again from staff", () => {
+    const page = readFileSync("src/app/(app)/print/[id]/page.tsx", "utf8");
+    expect(page).toMatch(/const owner = isOwner\(await requireUser\(\)\)/);
+    expect(page).toMatch(/const del = !owner \? null/);
+    expect(page).toMatch(/\{owner \? \(\s*<LogAgainButton/);
+  });
+});

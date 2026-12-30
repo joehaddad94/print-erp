@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db";
-import { requireUser } from "@/server/auth/session";
+import { requireOwner, requireUser } from "@/server/auth/session";
 import { f, failure, formValues, validate, type FormState } from "@/server/form";
 import { importProblems, importSchema } from "@/server/recipes/schema";
 import { ImportError } from "@/server/recipes/service";
@@ -197,9 +197,12 @@ export async function editPrintAction(id: number, _prev: FormState, fd: FormData
   redirect(`/print/${id}`);
 }
 
-/** "Log again ×N" (Dec 15): N finished copies of a finished print, from the dialog's one field. */
+/**
+ * "Log again ×N" (Dec 15): N finished copies of a finished print, from the dialog's one field.
+ * Owner only (Joe, Dec 30): copies move stock, and only the owner can see or undo them.
+ */
 export async function logAgainAction(id: number, _prev: FormState, fd: FormData): Promise<FormState> {
-  await requireUser();
+  await requireOwner();
   const values = formValues(fd);
   const text = (values.copies ?? "").trim();
   const n = Number(text);
@@ -214,9 +217,12 @@ export async function logAgainAction(id: number, _prev: FormState, fd: FormData)
   redirect(`/prints?logged=${n}`);
 }
 
-/** Delete a print (restorable from Change history). */
+/**
+ * Delete a print (restorable from Change history). Owner only (Joe, Dec 30): a delete reverses
+ * stock and only the owner can restore it. Staff can still edit a finished print.
+ */
 export async function deletePrintAction(id: number) {
-  const user = await requireUser();
+  const user = await requireOwner();
   await deleteJob(db(), id, user.id);
   refresh();
   redirect("/prints?deleted=1");

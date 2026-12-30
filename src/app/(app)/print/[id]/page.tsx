@@ -6,7 +6,7 @@ import { Link } from "@/components/ui/link";
 import { computeFinish } from "@/server/printing/compute";
 import { db } from "@/db";
 import { formatMoney } from "@/lib/money";
-import { requireUser } from "@/server/auth/session";
+import { isOwner, requireUser } from "@/server/auth/session";
 import { historyFor } from "@/server/edits/engine";
 import { deletePrintAction, editPrintAction, finishPrintAction, logAgainAction } from "@/server/printing/actions";
 import { LogAgainButton } from "@/components/printing/log-again";
@@ -26,7 +26,8 @@ const when = (d: Date) =>
 
 /** Print (prototype /print/91 Finish print, /print/88 a finished print with Edit). */
 export default async function PrintJobPage({ params, searchParams }: PageProps<"/print/[id]">) {
-  await requireUser();
+  // Staff can finish and edit prints; only the owner deletes or logs one again (Joe, Dec 30).
+  const owner = isOwner(await requireUser());
   const editing = (await searchParams).edit === "1";
   const id = Number((await params).id);
   const job = Number.isInteger(id) ? await getJob(db(), id) : null;
@@ -74,7 +75,7 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
     jobColourChoices(db(), job),
   ]);
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  const del = (
+  const del = !owner ? null : (
     <ConfirmButton
       variant="quiet"
       className="text-danger hover:text-danger"
@@ -225,16 +226,18 @@ export default async function PrintJobPage({ params, searchParams }: PageProps<"
                 <Icon name="edit" size={15} />
                 Edit
               </Link>
-              <LogAgainButton
-                jobId={id}
-                pieces={
-                  job.items
-                    .filter((i) => (i.line.qtyGood ?? 0) > 0)
-                    .map((i) => `${i.line.qtyGood} × ${pieceName(i)}`)
-                    .join(", ") || "nothing"
-                }
-                action={logAgainAction.bind(null, id)}
-              />
+              {owner ? (
+                <LogAgainButton
+                  jobId={id}
+                  pieces={
+                    job.items
+                      .filter((i) => (i.line.qtyGood ?? 0) > 0)
+                      .map((i) => `${i.line.qtyGood} × ${pieceName(i)}`)
+                      .join(", ") || "nothing"
+                  }
+                  action={logAgainAction.bind(null, id)}
+                />
+              ) : null}
               <Link href={`/print?again=${id}`} className={buttonClass("primary")}>
                 <Icon name="plus" size={15} />
                 Print again
