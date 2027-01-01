@@ -9,7 +9,7 @@ import { stockItems } from "@/db/schema";
 import { requireOwner, requireUser } from "@/server/auth/session";
 import { f, failure, formValues, validate, type FormState } from "@/server/form";
 import { ADJUST_REASONS, AdjustError, adjustStock, moveColour } from "./adjust";
-import { createStockItem, StockItemError, updateStockItem } from "./items";
+import { createStockItem, deleteStockItem, StockItemError, updateStockItem } from "./items";
 
 const schema = z.object({
   stockItemId: f.id("a stock item"),
@@ -149,4 +149,18 @@ export async function moveColourAction(productId: number, _p: FormState, fd: For
     if (e instanceof AdjustError) return failure(values, e.message);
     throw e;
   }
+}
+
+/** Delete a stock item (Joe, Dec 30): owner only, enforced here. Refused while it has stock or is in use. */
+export async function deleteStockItemAction(id: number) {
+  const me = await requireOwner();
+  let name: string;
+  try {
+    ({ name } = await deleteStockItem(db(), id, me.id));
+  } catch (e) {
+    const msg = e instanceof StockItemError ? e.message : "Couldn't delete. Nothing was changed. Try again.";
+    redirect(`/stock/${id}?error=${encodeURIComponent(msg)}`);
+  }
+  for (const p of ["/", "/stock", "/history", "/print", "/purchases", "/products"]) revalidatePath(p);
+  redirect(`/stock?adjusted=${encodeURIComponent(`${name} deleted. Change history can restore it.`)}`);
 }

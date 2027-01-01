@@ -4,7 +4,7 @@ import { ActionForm } from "@/components/form/action-form";
 import { NumberField, SegmentedField, TextField } from "@/components/form/fields";
 import { Icon } from "@/components/shell/icons";
 import { FitPartForm, FittedPanel, FittedTable } from "@/components/machines/parts-fitted";
-import { Callout, Card, HistoryList, PageHeader, Panel, buttonClass } from "@/components/ui";
+import { Callout, Card, ConfirmButton, HistoryList, PageHeader, Panel, buttonClass } from "@/components/ui";
 import { Link } from "@/components/ui/link";
 import { db } from "@/db";
 import { machines, stockItems } from "@/db/schema";
@@ -12,7 +12,8 @@ import { isOwner, requireUser } from "@/server/auth/session";
 import { partsFitted } from "@/server/machines/parts";
 import { onHand } from "@/server/stock/ledger";
 import { historyFor } from "@/server/edits/engine";
-import { saveStockItemAction } from "@/server/stock/actions";
+import { deleteStockItemAction, saveStockItemAction } from "@/server/stock/actions";
+import { stockItemDeleteCheck } from "@/server/stock/items";
 
 const s = (v: unknown) => (v == null ? "" : String(v));
 
@@ -20,14 +21,16 @@ const s = (v: unknown) => (v == null ? "" : String(v));
 export default async function StockItemPage({ params, searchParams }: PageProps<"/stock/[id]">) {
   const me = await requireUser();
   const id = Number((await params).id);
-  const fittedNote = (await searchParams).fitted;
+  const sp = await searchParams;
+  const fittedNote = sp.fitted;
+  const error = typeof sp.error === "string" ? sp.error : null;
   const [item] = Number.isInteger(id) ? await db().select().from(stockItems).where(eq(stockItems.id, id)) : [];
   if (!item || item.deletedAt) notFound();
   if (item.productId != null) redirect(`/products/${item.productId}`);
   const filament = item.type === "filament";
   const unit = filament ? "g" : "pcs";
   const part = item.type === "machine_part";
-  const [history, fitted, have, machineOptions] = await Promise.all([
+  const [history, fitted, have, machineOptions, delCheck] = await Promise.all([
     historyFor(db(), "stock_items", id),
     part ? partsFitted(db(), { stockItemId: id }) : [],
     part ? onHand(db(), id) : 0,
@@ -38,7 +41,35 @@ export default async function StockItemPage({ params, searchParams }: PageProps<
           .where(and(isNull(machines.deletedAt), eq(machines.status, "active")))
           .orderBy(asc(machines.name))
       : [],
+    isOwner(me) ? stockItemDeleteCheck(db(), id) : null,
   ]);
+  const del = delCheck ? (
+    <ConfirmButton
+      variant="quiet"
+      className="text-danger hover:text-danger"
+      title={delCheck.blockers.length ? `${item.name} can't be deleted yet` : `Delete ${item.name}?`}
+      blocked={delCheck.blockers.length > 0}
+      body={
+        delCheck.blockers.length ? (
+          <ul className="flex list-disc flex-col gap-1.5 pl-5">
+            {delCheck.blockers.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>
+            It leaves Stock and the purchase and print pickers. Past prints, purchases and costs keep their numbers.
+            Change history keeps a copy you can restore.
+          </p>
+        )
+      }
+      confirmLabel="Delete stock item"
+      action={deleteStockItemAction.bind(null, id)}
+    >
+      <Icon name="close" size={15} />
+      Delete
+    </ConfirmButton>
+  ) : null;
   return (
     <div className="flex max-w-content flex-col gap-5">
       <PageHeader
@@ -51,13 +82,17 @@ export default async function StockItemPage({ params, searchParams }: PageProps<
         }
         action={
           isOwner(me) ? (
-            <Link href={`/stock/adjust?item=${id}`} className={buttonClass("secondary")}>
-              <Icon name="edit" size={15} />
-              Adjust stock
-            </Link>
+            <>
+              {del}
+              <Link href={`/stock/adjust?item=${id}`} className={buttonClass("secondary")}>
+                <Icon name="edit" size={15} />
+                Adjust stock
+              </Link>
+            </>
           ) : undefined
         }
       />
+      {error ? <Callout tone="danger">{error}</Callout> : null}
       {typeof fittedNote === "string" ? <Callout tone="success">{fittedNote}</Callout> : null}
       <ActionForm
         key={item.updatedAt.toISOString()}
