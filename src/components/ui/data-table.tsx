@@ -41,7 +41,7 @@ export function DataTable<T>({
   columns: Column<T>[];
   rows: T[];
   rowKey: (row: T) => string | number;
-  rowHref?: (row: T) => string;
+  rowHref?: (row: T) => string | undefined;
   phoneRow: (row: T) => { title: ReactNode; subtitle?: ReactNode; trailing?: ReactNode; badge?: ReactNode };
   wide?: boolean;
   /** The Columns button is placed by the page (e.g. in the filters row), not above the table. */

@@ -10,7 +10,9 @@ import { db } from "@/db";
 import { machines, stockItems } from "@/db/schema";
 import { isOwner, requireUser } from "@/server/auth/session";
 import { partsFitted } from "@/server/machines/parts";
-import { onHand } from "@/server/stock/ledger";
+import { movementsOf, onHand } from "@/server/stock/ledger";
+import { shortDate } from "@/lib/format";
+import { DataTable } from "@/components/ui/data-table";
 import { historyFor } from "@/server/edits/engine";
 import { deleteStockItemAction, saveStockItemAction } from "@/server/stock/actions";
 import { stockItemDeleteCheck } from "@/server/stock/items";
@@ -30,7 +32,7 @@ export default async function StockItemPage({ params, searchParams }: PageProps<
   const filament = item.type === "filament";
   const unit = filament ? "g" : "pcs";
   const part = item.type === "machine_part";
-  const [history, fitted, have, machineOptions, delCheck] = await Promise.all([
+  const [history, fitted, have, machineOptions, delCheck, moves] = await Promise.all([
     historyFor(db(), "stock_items", id),
     part ? partsFitted(db(), { stockItemId: id }) : [],
     part ? onHand(db(), id) : 0,
@@ -42,7 +44,12 @@ export default async function StockItemPage({ params, searchParams }: PageProps<
           .orderBy(asc(machines.name))
       : [],
     isOwner(me) ? stockItemDeleteCheck(db(), id) : null,
+    movementsOf(db(), id),
   ]);
+  type Move = (typeof moves)[number];
+  const qty = (n: number, sign = false) =>
+    `${sign && n > 0 ? "+" : ""}${n < 0 ? "−" : ""}${Math.abs(Math.round(n)).toLocaleString("en-US")}${filament ? " g" : ""}`;
+  const shown = moves.slice(0, 100);
   const del = delCheck ? (
     <ConfirmButton
       variant="quiet"
@@ -176,6 +183,48 @@ export default async function StockItemPage({ params, searchParams }: PageProps<
           </FittedPanel>
         </>
       ) : null}
+      <Panel title="Movements" titleId="stock-item-movements">
+        <DataTable<Move>
+          id="stock-movements"
+          label={`Stock movements of ${item.name}`}
+          rows={shown}
+          rowKey={(m) => m.id}
+          rowHref={(m) => m.href ?? undefined}
+          columns={[
+            { key: "what", header: "What", cell: (m) => m.what },
+            { key: "when", header: "Date", cell: (m) => shortDate(m.movedAt) },
+            { key: "from", header: "From", cell: (m) => m.source ?? "—", truncate: true },
+            {
+              key: "amount",
+              header: "Change",
+              numeric: true,
+              cell: (m) => <span className={m.amount < 0 ? "text-danger" : undefined}>{qty(m.amount, true)}</span>,
+            },
+            { key: "after", header: "On hand", numeric: true, cell: (m) => qty(m.after) },
+          ]}
+          phoneRow={(m) => ({
+            title: m.what,
+            subtitle: (
+              <>
+                {shortDate(m.movedAt)}
+                {m.source ? ` · ${m.source}` : null}
+              </>
+            ),
+            trailing: (
+              <span className="text-right tabular-nums">
+                <span className={m.amount < 0 ? "text-danger" : undefined}>{qty(m.amount, true)}</span>
+                <span className="block text-xs text-ink-muted">{qty(m.after)} after</span>
+              </span>
+            ),
+          })}
+          empty="No stock has come in or gone out yet."
+        />
+        {moves.length > shown.length ? (
+          <p className="px-4 py-3 text-xs text-ink-muted">
+            Showing the latest {shown.length} of {moves.length}.
+          </p>
+        ) : null}
+      </Panel>
       <Panel title="History" titleId="stock-item-history">
         <HistoryList entries={history} />
       </Panel>
