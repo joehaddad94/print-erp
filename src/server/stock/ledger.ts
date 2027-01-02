@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { weightedAverage } from "@/lib/cost";
 import type * as schema from "@/db/schema";
-import { stockMovements } from "@/db/schema";
+import { adjustments, expenses, machines, orderItems, stockMovements } from "@/db/schema";
 
 type Db = PostgresJsDatabase<typeof schema>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -101,4 +101,79 @@ export async function onHandAndAverage(tx: Db | Tx, ids: number[]) {
   for (const s of sums) out.get(s.id)!.onHand = Number(s.q);
   for (const a of avgs) out.get(a.id)!.avg = a.avg;
   return out;
+}
+
+const REASON: Record<string, string> = {
+  purchase: "Bought",
+  print: "Printed",
+  sale: "Sold",
+  assembly_in: "Assembled",
+  assembly_out: "Used in assembly",
+  weigh_in: "Weighed",
+  count: "Counted",
+  waste: "Written off",
+  fitted: "Fitted to a machine",
+};
+
+/**
+ * Every in and out of one stock item (Joe, Jan 2): newest first, with the running total after each
+ * and where it came from. Filament used by a print shows as "Used in print".
+ */
+export async function movementsOf(db: Db | Tx, stockItemId: number) {
+  const rows = await db
+    .select({
+      id: stockMovements.id,
+      movedAt: stockMovements.movedAt,
+      amount: stockMovements.amount,
+      reason: stockMovements.reason,
+      unitCostUsd: stockMovements.unitCostUsd,
+      printJobId: stockMovements.printJobId,
+      orderId: orderItems.orderId,
+      purchaseId: expenses.purchaseId,
+      machineId: stockMovements.machineId,
+      machineName: machines.name,
+      note: adjustments.reason,
+    })
+    .from(stockMovements)
+    .leftJoin(orderItems, eq(orderItems.id, stockMovements.orderItemId))
+    .leftJoin(expenses, eq(expenses.id, stockMovements.expenseId))
+    .leftJoin(machines, eq(machines.id, stockMovements.machineId))
+    .leftJoin(adjustments, eq(adjustments.id, stockMovements.adjustmentId))
+    .where(and(eq(stockMovements.stockItemId, stockItemId), isNull(stockMovements.deletedAt)))
+    .orderBy(asc(stockMovements.movedAt), asc(stockMovements.id));
+  let total = 0;
+  const out = rows.map((r) => {
+    total += r.amount;
+    const what =
+      r.reason === "print" && r.amount < 0 ? "Used in print" : (REASON[r.reason] ?? r.reason.replace(/_/g, " "));
+    const href =
+      r.printJobId != null
+        ? `/print/${r.printJobId}`
+        : r.orderId != null
+          ? `/orders/${r.orderId}`
+          : r.purchaseId != null
+            ? `/purchases/${r.purchaseId}`
+            : r.machineId != null
+              ? `/machines/${r.machineId}`
+              : null;
+    const source =
+      r.printJobId != null
+        ? `Print #${r.printJobId}`
+        : r.orderId != null
+          ? `Order #${r.orderId}`
+          : r.purchaseId != null
+            ? `Purchase #${r.purchaseId}`
+            : (r.machineName ?? r.note ?? null);
+    return {
+      id: r.id,
+      movedAt: r.movedAt,
+      amount: r.amount,
+      after: total,
+      what,
+      source,
+      href,
+      unitCostUsd: r.unitCostUsd,
+    };
+  });
+  return out.reverse();
 }
